@@ -10,6 +10,7 @@ const STRAIGHT_START = 160;
 const BIOME_LENGTH = 3200;
 const MIX_LENGTH = 520;
 const SITE_BLEND = 24;
+const PAVED_APPROACH = 80;
 const STOPOVERS = [
   ['gun-shop-schneiders-gun-shop', 6.0, 8.2, 0],
   ['modular-motel', 24.5, 11, 0],
@@ -178,6 +179,7 @@ export function createRoute(seed) {
         inner: ROAD_HALF_WIDTH,
         outer: Math.abs(offset) + depth / 2 + 3,
         height: baseTerrain(distance, side * SHOULDER_EDGE, biome),
+        approach: PAVED_APPROACH,
         paved: true,
       });
     }
@@ -203,12 +205,15 @@ export function createRoute(seed) {
     let height = baseTerrain(distance, offset, biome);
     const absolute = Math.abs(offset);
     for (const site of sitesAt(Math.floor(distance / CHUNK_LENGTH))) {
-      const along = 1 - smoothstep((Math.abs(distance - site.distance) - site.halfLength) / SITE_BLEND);
+      const beyond = Math.abs(distance - site.distance) - site.halfLength;
       const sameSide = Math.sign(offset) === Math.sign(site.offset);
       if (site.paved) {
         const edge = sameSide ? site.outer : SHOULDER_EDGE;
+        const t = Math.max(0, Math.min(1, beyond / site.approach));
+        const along = 1 - t ** 3 * (10 + t * (-15 + 6 * t));
         height = lerp(height, site.height, along * (1 - smoothstep((absolute - edge) / SITE_BLEND)));
       } else if (sameSide) {
+        const along = 1 - smoothstep(beyond / SITE_BLEND);
         const outer = 1 - smoothstep((absolute - site.outer) / SITE_BLEND);
         const inner = smoothstep((absolute - site.inner + SITE_BLEND) / SITE_BLEND);
         height = lerp(height, site.height, along * outer * inner);

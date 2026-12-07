@@ -195,3 +195,19 @@ test('body pitch and roll follow four tire contacts without moving the contact p
   assert.ok(Math.abs(Math.tan(pose.pitch) + 0.6 / 2.8) < 1e-8);
   assert.ok(Math.abs(Math.tan(pose.roll) - 0.4 / 1.6) < 1e-8);
 });
+
+test('roadside approaches meet flat lots without a sharp change in grade', () => {
+  const route = createRoute(DEFAULT_SEED);
+  for (let index = 0; index < 96; index++) {
+    for (const site of route.sitesAt(index).filter((site) => site.paved)) {
+      assert.ok(site.approach >= 75);
+      assert.ok(site.distance - site.halfLength - site.approach >= index * CHUNK_LENGTH);
+      assert.ok(site.distance + site.halfLength + site.approach <= (index + 1) * CHUNK_LENGTH);
+      for (let delta = -site.halfLength - site.approach; delta <= site.halfLength + site.approach; delta++) {
+        const d = site.distance + delta;
+        const changeInGrade = route.heightAt(d + 1, 0) - 2 * route.heightAt(d, 0) + route.heightAt(d - 1, 0);
+        assert.ok(Math.abs(changeInGrade) < 0.012);
+      }
+    }
+  }
+});

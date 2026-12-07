@@ -300,8 +300,8 @@ export function createWorld(scene, route, seed, shadows) {
       for (const offset of [site.inner, site.outer, site.outer + 8, site.outer + 16, site.outer + 24]) offsets.push(side * offset);
       if (!site.paved) offsets.push(side * (site.inner - 24), side * (site.inner - 12));
       for (const edge of [-1, 1]) {
-        rows.push(site.distance + edge * site.halfLength, site.distance + edge * (site.halfLength + 8),
-          site.distance + edge * (site.halfLength + 16), site.distance + edge * (site.halfLength + 24));
+        const blend = site.approach ?? 24;
+        rows.push(site.distance + edge * site.halfLength, site.distance + edge * (site.halfLength + blend));
       }
     }
     const columns = Array.from(new Set(offsets)).sort((a, b) => a - b);
@@ -314,14 +314,20 @@ export function createWorld(scene, route, seed, shadows) {
     }
 
     function stripe(distance, length, offset, width, color) {
-      const a = route.sample(distance);
-      const b = route.sample(distance + length);
-      const startHeight = route.heightAt(distance, offset) + 0.025;
-      const endHeight = route.heightAt(distance + length, offset) + 0.025;
-      quad(markings, localPoint(markings, a, offset - width / 2, startHeight, color),
-        localPoint(markings, a, offset + width / 2, startHeight, color),
-        localPoint(markings, b, offset - width / 2, endHeight, color),
-        localPoint(markings, b, offset + width / 2, endHeight, color));
+      const end = distance + length;
+      const cuts = [distance, ...distances.filter((row) => row > distance && row < end), end];
+      for (let index = 1; index < cuts.length; index++) {
+        const left = offset - width / 2;
+        const right = offset + width / 2;
+        const start = cuts[index - 1];
+        const finish = cuts[index];
+        const a = route.sample(start);
+        const b = route.sample(finish);
+        quad(markings, localPoint(markings, a, left, route.heightAt(start, left) + 0.025, color),
+          localPoint(markings, a, right, route.heightAt(start, right) + 0.025, color),
+          localPoint(markings, b, left, route.heightAt(finish, left) + 0.025, color),
+          localPoint(markings, b, right, route.heightAt(finish, right) + 0.025, color));
+      }
     }
 
     let lastWaterRow = null;
