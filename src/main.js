@@ -11,7 +11,8 @@ import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight.js';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color.js';
 import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import { DEFAULT_SEED, MAX_SPEED, createRoute, smoothstep } from './route.js';
-import { advanceAutopilot, advanceDrive, createDrive, fitWheelPlane, selectGear, suspensionTravel, vehicleHeights, vehiclePosition } from './driving.js';
+import { SUSPENSION_COMPRESSION, SUSPENSION_EXTENSION, advanceAutopilot, advanceDrive, createBodyHeave,
+  createDrive, fitWheelPlane, selectGear, suspensionTravel, vehicleHeights, vehiclePosition } from './driving.js';
 import { createCar, createWorld } from './world.js';
 import { setupRadio } from './radio.js';
 import { createGamepadReader } from './gamepad.js';
@@ -117,7 +118,10 @@ async function initialize() {
   const camera = new FreeCamera('chase camera', Vector3.Zero(), scene);
   camera.minZ = 0.21;
   camera.maxZ = 780;
-  camera.fov = 0.83;
+  const baseFov = 0.83;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let cameraSpeed = 0;
+  camera.fov = baseFov;
   camera.inputs.clear();
   scene.activeCamera = camera;
 
@@ -152,6 +156,7 @@ async function initialize() {
   let bodyRoll = 0;
   let terrainPitch = 0;
   let terrainRoll = 0;
+  const bodyHeave = createBodyHeave();
   const suspensionBasis = Matrix.Identity();
   const wheelCenter = Vector3.Zero();
   let lastSpeed = 0;
@@ -261,9 +266,9 @@ async function initialize() {
     tiltBody(pitch, roll);
     Matrix.RotationYawPitchRollToRef(drive.yaw, pitch, roll, suspensionBasis);
     updateVehicleEffects(dt, braking, drive.speed, terrainPitch, throttle, daylight);
-    sun.position.copyFrom(car.position).addInPlaceFromFloats(-sun.direction.x * 148,
-      -sun.direction.y * 148, -sun.direction.z * 148);
     const up = suspensionBasis.m;
+    let minHeave = -Infinity;
+    let maxHeave = Infinity;
     for (const { pivot, mount, spin, steer, radius, lateral } of wheels) {
       wheelCenter.set(mount.x * lateral, mount.y, mount.z);
       Vector3.TransformCoordinatesToRef(wheelCenter, suspensionBasis, wheelCenter);
@@ -275,9 +280,18 @@ async function initialize() {
         travel = suspensionTravel(ground + radius - height - wheelCenter.y, up[5]);
       }
       pivot.position.y = mount.y + travel;
+      minHeave = Math.max(minHeave, travel - SUSPENSION_COMPRESSION);
+      maxHeave = Math.min(maxHeave, travel + SUSPENSION_EXTENSION);
       pivot.rotation.y = steer * drive.steering;
       spin.rotation.x = (drive.wheelTravel / radius) % (2 * Math.PI);
     }
+    const ride = bodyHeave(drive.speed, drive.wheelTravel, groundPose.pitch, dt);
+    const heave = Math.max(minHeave, Math.min(maxHeave, ride));
+    // Move the chassis along its suspension axis and compensate at each wheel to preserve tire contact.
+    car.position.addInPlaceFromFloats(up[4] * heave, up[5] * heave, up[6] * heave);
+    for (const { pivot } of wheels) pivot.position.y -= heave;
+    sun.position.copyFrom(car.position).addInPlaceFromFloats(-sun.direction.x * 148,
+      -sun.direction.y * 148, -sun.direction.z * 148);
 
     const headingError = Math.atan2(Math.sin(drive.yaw - chaseHeading), Math.cos(drive.yaw - chaseHeading));
     const headingLag = dt > 0 ? headingError * Math.exp(-4.2 * dt) : 0;
@@ -286,6 +300,15 @@ async function initialize() {
     const forwardZ = Math.cos(chaseHeading);
     const wide = canvas.clientWidth >= 720;
     const pace = Math.abs(drive.speed) / MAX_SPEED;
+    const speedResponse = dt > 0 ? 1 - Math.exp(-4 * dt) : 1;
+    cameraSpeed += (pace - cameraSpeed) * speedResponse;
+    const vibration = reducedMotion.matches ? 0 : smoothstep((cameraSpeed - 0.06) / 0.94);
+    const wind = reducedMotion.matches ? 0 : smoothstep((cameraSpeed - 0.25) / 0.75);
+    // Keep the quicker road vibration distinct from the slower wind buffeting.
+    const sideShake = vibration * (0.026 * Math.sin(elapsed * 30) + 0.012 * Math.sin(elapsed * 41));
+    const riseShake = vibration * (0.036 * Math.sin(elapsed * 24) + 0.014 * Math.sin(elapsed * 37));
+    const gust = wind * (0.056 * Math.sin(elapsed * 2.2) + 0.024 * Math.sin(elapsed * 3.7));
+    camera.fov = baseFov + wind * 0.036;
     const orbitResponse = dt > 0 ? 1 - Math.exp(-19 * dt) : 1;
     cameraYaw += (orbitYaw - cameraYaw) * orbitResponse;
     cameraPitch += (orbitPitch - cameraPitch) * orbitResponse;
@@ -297,11 +320,11 @@ async function initialize() {
     const heading = chaseHeading + cameraYaw;
     const horizontal = radius * Math.cos(angle);
     const lookAhead = 5 * (0.5 + 0.5 * Math.cos(cameraYaw)) ** 4;
-    const eyeX = x - Math.sin(heading) * horizontal;
-    const eyeZ = z - Math.cos(heading) * horizontal;
+    const eyeX = x - Math.sin(heading) * horizontal + Math.cos(heading) * sideShake + forwardZ * gust;
+    const eyeZ = z - Math.cos(heading) * horizontal - Math.sin(heading) * sideShake - forwardX * gust;
     const eyeGround = route.locate(eyeX, eyeZ, drive.distance);
     const clearance = route.heightAt(eyeGround.distance, eyeGround.offset) + 1.1;
-    const nextEye = world.position(eyeX, Math.max(clearance, height + radius * Math.sin(angle)), eyeZ);
+    const nextEye = world.position(eyeX, Math.max(clearance, height + radius * Math.sin(angle) + riseShake), eyeZ);
     const nextTarget = world.position(x + forwardX * lookAhead, height + 0.8, z + forwardZ * lookAhead);
     camera.position.copyFrom(nextEye);
     camera.setTarget(nextTarget);

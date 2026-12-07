@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { solarAngle } from '../src/sky.js';
 import { CHUNK_LENGTH, DEFAULT_SEED, MAX_SPEED, ROAD_HALF_WIDTH, createRoute } from '../src/route.js';
-import { VERGE_LIMIT, advanceAutopilot, advanceDrive, createDrive, fitWheelPlane, selectGear, suspensionTravel, vehicleHeights, vehiclePosition } from '../src/driving.js';
+import { VERGE_LIMIT, advanceAutopilot, advanceDrive, createBodyHeave, createDrive, fitWheelPlane,
+  selectGear, suspensionTravel, vehicleHeights, vehiclePosition } from '../src/driving.js';
 
 test('seeded road sampling is stable across chunk boundaries and visit order', () => {
   const route = createRoute(DEFAULT_SEED);
@@ -214,6 +215,18 @@ test('roadside approaches meet flat lots without a sharp change in grade', () =>
   }
 });
 
+test('uphill grades stay gentler over multiple biomes and overlapping approaches', () => {
+  for (const seed of [DEFAULT_SEED, 'another drive', 'test slope']) {
+    const route = createRoute(seed);
+    for (let distance = 0; distance <= 80000; distance += 4) {
+      for (const offset of [-2, 2]) {
+        const climb = route.heightAt(distance + 1, offset) - route.heightAt(distance - 1, offset);
+        assert.ok(climb <= 0.32, `${seed} at ${distance} m: ${climb / 2}`);
+      }
+    }
+  }
+});
+
 test('the sun stays above the horizon for ten minutes and below it for four', () => {
   assert.equal(solarAngle(0), 0);
   assert.equal(solarAngle(300), Math.PI / 2);
@@ -248,4 +261,26 @@ test('suspension compensates for chassis tilt without exceeding the wheel arches
   assert.ok(Math.abs(suspensionTravel(-0.08, 0.8) + 0.10) < 1e-8);
   assert.equal(suspensionTravel(0.4, 0.8), 0.10);
   assert.equal(suspensionTravel(-0.4, 0.8), -0.14);
+});
+
+test('the suspension compresses in dips, unloads over crests and settles on level ground', () => {
+  function crossSlope(speed, curvature) {
+    const bodyHeave = createBodyHeave();
+    let pitch = curvature > 0 ? 0.04 : -0.04;
+    let height = bodyHeave(0, 0, pitch, 0);
+    for (let frame = 1; frame <= 48; frame++) {
+      pitch -= curvature * speed / 60;
+      height = bodyHeave(speed, 0, pitch, 1 / 60);
+    }
+    const onSlope = height;
+    for (let frame = 0; frame < 60; frame++) height = bodyHeave(speed, 0, pitch, 1 / 60);
+    assert.ok(Math.abs(height) < 0.001);
+    return onSlope;
+  }
+  const fastDip = crossSlope(MAX_SPEED, 0.00028);
+  const slowDip = crossSlope(MAX_SPEED / 2, 0.00028);
+  const crest = crossSlope(MAX_SPEED, -0.00028);
+  assert.ok(fastDip < -0.025 && fastDip > -0.05);
+  assert.ok(slowDip < -0.005 && slowDip > fastDip);
+  assert.ok(crest > 0.01 && crest < 0.025);
 });

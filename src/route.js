@@ -232,7 +232,8 @@ export function createRoute(seed) {
         const crossBlend = offset > 0 && !sameSide ? lerp(SITE_BLEND, 4, biome.cover.coast) : SITE_BLEND;
         const influence = along * (1 - smoothstep((absolute - edge) / crossBlend));
         if (influence >= 1) return site.height;
-        const weight = influence / (1 - influence);
+        // Temper overlapping approaches while keeping the grade flat where either lot begins.
+        const weight = influence / ((1 - influence) * (1 + 3 * influence));
         weightedHeight += site.height * weight;
         weights += weight;
         remaining *= 1 - influence;
@@ -255,7 +256,7 @@ export function lerp(a, b, amount) {
 
 export function roadsideHeight(distance, offset, hills) {
   const width = Math.abs(offset);
-  const elevation = 22 * Math.sin(distance / 480) + 9 * (Math.sin(distance / 180 + 0.65) - Math.sin(0.65));
+  const elevation = 16.5 * Math.sin(distance / 600) + 4.5 * (Math.sin(distance / 245 + 0.65) - Math.sin(0.65));
   const shoulder = Math.min(1, Math.max(0, (width - ROAD_HALF_WIDTH) / (SHOULDER_EDGE - ROAD_HALF_WIDTH)));
   const rise = smoothstep((width - 7) / 42);
   const wave = 0.54
@@ -284,5 +285,5 @@ function baseTerrain(distance, offset, biome) {
   const cliff = offset < 0
     ? (23 * smoothstep((-offset - 10) / 15) + 64 * smoothstep((-offset - 28) / 130)) * rock
     : -24 * smoothstep((offset - 10) / 13) - 9 * smoothstep((offset - 30) / 75);
-  return height + serpent * (cliff + 3.8 * Math.sin(distance / 145));
+  return height + serpent * (cliff + 2.6 * Math.sin(distance / 180));
 }

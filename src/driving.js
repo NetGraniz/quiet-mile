@@ -3,6 +3,8 @@ import { MAX_SPEED, ROAD_HALF_WIDTH, coastEdge } from './route.js';
 export const START_DISTANCE = 64;
 export const WHEELBASE = 2.84;
 export const VERGE_LIMIT = 22.5;
+export const SUSPENSION_EXTENSION = 0.14;
+export const SUSPENSION_COMPRESSION = 0.10;
 const MAX_STEERING = 0.54;
 const LOW_SPEED_CORNERING = 9.5;
 const HIGH_SPEED_CORNERING = 32;
@@ -154,6 +156,35 @@ export function fitWheelPlane(contacts, rear, front) {
 }
 
 export function suspensionTravel(verticalGap, verticalAxis) {
-  // The tires can compress 10 cm and extend 14 cm along the body frame.
-  return Math.max(-0.14, Math.min(0.10, verticalGap / Math.max(0.1, verticalAxis)));
+  return Math.max(-SUSPENSION_EXTENSION,
+    Math.min(SUSPENSION_COMPRESSION, verticalGap / Math.max(0.1, verticalAxis)));
+}
+
+export function createBodyHeave() {
+  let height = 0;
+  let velocity = 0;
+  let lastPitch = 0;
+
+  return (speed, distanceTravelled, roadPitch, dt) => {
+    if (dt === 0) {
+      height = velocity = 0;
+      lastPitch = roadPitch;
+      return 0;
+    }
+    const pace = Math.min(1, Math.abs(speed) / MAX_SPEED);
+    const verticalAcceleration = -speed * (roadPitch - lastPitch) / dt;
+    lastPitch = roadPitch;
+    // A dip increases the normal load, while a crest briefly unloads the suspension.
+    const slopeLoad = Math.max(-0.044, Math.min(0.018, -verticalAcceleration * 0.012));
+    const roughness = pace * (0.015 * Math.sin(distanceTravelled / 5.8) + 0.008 * Math.sin(distanceTravelled / 2.9));
+    const target = Math.max(-0.05, Math.min(0.025, roughness + slopeLoad));
+    // Critically damped suspension, integrated without a frame-rate dependent spring step.
+    const rate = 15;
+    const displacement = height - target;
+    const drift = velocity + rate * displacement;
+    const decay = Math.exp(-rate * dt);
+    height = target + (displacement + drift * dt) * decay;
+    velocity = (velocity - rate * drift * dt) * decay;
+    return height;
+  };
 }
