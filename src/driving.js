@@ -178,10 +178,11 @@ export function createBodyHeave() {
     const slopeLoad = verticalAcceleration < 0
       ? Math.min(0.036, -verticalAcceleration * 0.016)
       : Math.max(-0.044, -verticalAcceleration * 0.012);
-    const roughness = pace * (0.015 * Math.sin(distanceTravelled / 5.8) + 0.008 * Math.sin(distanceTravelled / 2.9));
+    // Longer road waves retain the same excitation amplitude but move the body more gently.
+    const roughness = pace * (0.015 * Math.sin(distanceTravelled / 8.1) + 0.008 * Math.sin(distanceTravelled / 4.05));
     const target = Math.max(-0.05, Math.min(0.042, roughness + slopeLoad));
     // Critically damped suspension, integrated without a frame-rate dependent spring step.
-    const rate = 15;
+    const rate = 10;
     const displacement = height - target;
     const drift = velocity + rate * displacement;
     const decay = Math.exp(-rate * dt);
