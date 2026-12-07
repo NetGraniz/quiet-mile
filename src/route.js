@@ -1,7 +1,7 @@
 export const CHUNK_LENGTH = 320;
 export const ROAD_HALF_WIDTH = 4;
 export const SHOULDER_EDGE = 5.8;
-export const MAX_SPEED = 160 / 3.6;
+export const MAX_SPEED = 375 / 3.6;
 export const DEFAULT_SEED = 'quiet-mile';
 
 const STEP = 2;
@@ -143,5 +143,6 @@ export function roadsideHeight(distance, offset, hills) {
   const wave = 0.54
     + Math.sin(distance * 0.016 + offset * 0.042) * 0.23
     + Math.cos(distance * 0.009 - offset * 0.072) * 0.22;
-  return elevation - shoulder * 0.12 + rise * wave * hills;
+  const crown = 0.065 * Math.max(0, 1 - (width / ROAD_HALF_WIDTH) ** 2);
+  return elevation + crown - shoulder * 0.12 + rise * wave * hills;
 }

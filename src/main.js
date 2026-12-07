@@ -6,12 +6,13 @@ import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight.js';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color.js';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import { DEFAULT_SEED, MAX_SPEED, createRoute } from './route.js';
-import { WHEELBASE, advanceDrive, createDrive, vehicleHeights, vehiclePosition } from './driving.js';
+import { WHEELBASE, advanceAutopilot, advanceDrive, createDrive, vehicleHeights, vehiclePosition } from './driving.js';
 import { createCar, createWorld } from './world.js';
 import './style.css';
 
 const canvas = document.getElementById('road-view');
 const speed = document.getElementById('speed');
+const autopilotButton = document.getElementById('autopilot');
 const seed = new URLSearchParams(location.search).get('seed')?.trim().slice(0, 48) || DEFAULT_SEED;
 const keyboard = new Set();
 const pointers = new Map();
@@ -64,6 +65,37 @@ function initialize() {
   const world = createWorld(scene, route, seed);
   const cameraTarget = Vector3.Zero();
   let drive = createDrive(route);
+  let autopilot = false;
+  let orbitYaw = 0;
+  let orbitPitch = 0;
+  let cameraPointer = null;
+
+  function setAutopilot(enabled) {
+    autopilot = enabled;
+    autopilotButton.setAttribute('aria-pressed', String(enabled));
+    autopilotButton.textContent = enabled ? 'Autopilot on · P' : 'Autopilot · P';
+  }
+
+  autopilotButton.addEventListener('click', () => setAutopilot(!autopilot));
+  canvas.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || cameraPointer !== null) return;
+    cameraPointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener('pointermove', (event) => {
+    if (event.pointerId !== cameraPointer?.id) return;
+    orbitYaw -= (event.clientX - cameraPointer.x) * 0.007;
+    orbitPitch = Math.max(-0.23, Math.min(1.0, orbitPitch + (event.clientY - cameraPointer.y) * 0.006));
+    cameraPointer.x = event.clientX;
+    cameraPointer.y = event.clientY;
+  });
+  canvas.addEventListener('lostpointercapture', (event) => {
+    if (event.pointerId === cameraPointer?.id) cameraPointer = null;
+  });
+  canvas.addEventListener('dblclick', () => {
+    orbitYaw = 0;
+    orbitPitch = 0;
+  });
 
   function renderCar(dt, snap = false) {
     const shift = world.stream(drive.distance);
@@ -83,9 +115,16 @@ function initialize() {
     const forwardZ = Math.cos(drive.yaw);
     const wide = canvas.clientWidth >= 720;
     const pace = drive.speed / MAX_SPEED;
-    const trailing = (wide ? 8.9 : 11.0) + pace * 1.6;
-    const lookAhead = 18 + pace * 16;
-    const nextEye = world.position(x - forwardX * trailing, height + (wide ? 3.8 : 4.3), z - forwardZ * trailing);
+    const trailing = (wide ? 10.3 : 12.2) + pace * 1.6;
+    const rise = wide ? 4.2 : 4.6;
+    const angle = Math.atan2(rise, trailing) + orbitPitch;
+    const radius = Math.hypot(trailing, rise);
+    const heading = drive.yaw + orbitYaw;
+    const horizontal = radius * Math.cos(angle);
+    const orbit = Math.min(1, Math.abs(Math.sin(orbitYaw / 2)) * 5 + Math.abs(orbitPitch) * 5);
+    const lookAhead = (18 + pace * 16) * (1 - orbit);
+    const nextEye = world.position(x - Math.sin(heading) * horizontal, height + radius * Math.sin(angle),
+      z - Math.cos(heading) * horizontal);
     const nextTarget = world.position(x + forwardX * lookAhead, height + 0.55, z + forwardZ * lookAhead);
     const weight = snap ? 1 : 1 - Math.exp(-5 * dt);
     Vector3.LerpToRef(camera.position, nextEye, weight, camera.position);
@@ -97,7 +136,14 @@ function initialize() {
 
   addEventListener('keydown', (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.code === 'KeyP' && !event.repeat) {
+      event.preventDefault();
+      setAutopilot(!autopilot);
+    }
     if (event.code === 'KeyR' && !event.repeat) {
+      setAutopilot(false);
+      orbitYaw = 0;
+      orbitPitch = 0;
       drive = createDrive(route);
       renderCar(0, true);
     }
@@ -131,7 +177,11 @@ function initialize() {
       steer: Number(held('KeyD', 'ArrowRight')) - Number(held('KeyA', 'ArrowLeft')),
     };
     const steps = Math.max(1, Math.ceil(dt * 60));
-    for (let step = 0; step < steps; step++) advanceDrive(drive, route, controls, dt / steps);
+    if (autopilot && (controls.brake || controls.steer)) setAutopilot(false);
+    for (let step = 0; step < steps; step++) {
+      if (autopilot) advanceAutopilot(drive, route, dt / steps);
+      else advanceDrive(drive, route, controls, dt / steps);
+    }
     renderCar(dt);
     const reading = String(Math.round(drive.speed * 3.6)).padStart(3, '0');
     if (speed.textContent !== reading) speed.textContent = reading;

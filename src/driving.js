@@ -4,11 +4,12 @@ export const START_DISTANCE = 64;
 export const WHEELBASE = 2.84;
 export const VERGE_LIMIT = 22.5;
 const MAX_STEERING = 0.54;
-const MAX_CORNERING_ACCELERATION = 4.8;
+const MAX_CORNERING_ACCELERATION = 9.5;
+const CRUISE_LANE = 1.9;
 
 export function createDrive(route) {
   const pose = route.sample(START_DISTANCE);
-  const lane = 1.9;
+  const lane = CRUISE_LANE;
   return {
     x: pose.x + Math.cos(pose.heading) * lane - Math.sin(pose.heading) * WHEELBASE / 2,
     z: pose.z - Math.sin(pose.heading) * lane - Math.cos(pose.heading) * WHEELBASE / 2,
@@ -43,7 +44,7 @@ export function advanceDrive(drive, route, { steer, gas, brake }, dt) {
   const pitch = Math.atan2(heights.front - heights.rear, WHEELBASE);
   const onRoad = Math.abs(drive.offset) <= ROAD_HALF_WIDTH;
   const traction = onRoad ? 1 : 0.63;
-  const throttle = gas && !brake ? (5.2 - 3.5 * drive.speed / MAX_SPEED) * traction : 0;
+  const throttle = gas && !brake ? (5.4 + 1.4 * (drive.speed / MAX_SPEED) ** 2) * traction : 0;
   const brakes = brake ? 10 * traction : 0;
   const drag = 0.19 + (onRoad ? 0.00048 : 0.0013) * drive.speed ** 2;
   const gravity = drive.speed > 0 || throttle > 0 ? 9.81 * Math.sin(pitch) : 0;
@@ -52,8 +53,8 @@ export function advanceDrive(drive, route, { steer, gas, brake }, dt) {
   const steeringLimit = Math.min(MAX_STEERING,
     Math.atan2(MAX_CORNERING_ACCELERATION * traction * WHEELBASE, drive.speed ** 2));
   const target = steer * steeringLimit;
-  const step = 2.4 * dt;
-  drive.steering += Math.max(-step, Math.min(step, target - drive.steering));
+  drive.steering += (target - drive.steering) * (1 - Math.exp(-12 * dt));
+  drive.steering = Math.max(-steeringLimit, Math.min(steeringLimit, drive.steering));
 
   const travel = drive.speed * Math.cos(pitch) * dt;
   // The rear axle moves tangent to the chassis. The steered front axle sets
@@ -85,4 +86,20 @@ export function advanceDrive(drive, route, { steer, gas, brake }, dt) {
   drive.yaw = nextYaw;
   drive.distance = position.distance;
   drive.offset = Math.min(VERGE_LIMIT, Math.max(-VERGE_LIMIT, position.offset));
+}
+
+export function advanceAutopilot(drive, route, dt) {
+  drive.speed = Math.min(MAX_SPEED, drive.speed + 6 * dt);
+  const travel = drive.speed * dt;
+  drive.distance += travel;
+  const lateral = (CRUISE_LANE - drive.offset) * (1 - Math.exp(-travel / 85));
+  drive.offset += lateral;
+  const pose = route.sample(drive.distance);
+  const heading = pose.heading + Math.atan2(lateral, travel);
+  const turn = Math.atan2(Math.sin(heading - drive.yaw), Math.cos(heading - drive.yaw));
+  drive.yaw += turn * (1 - Math.exp(-8 * dt));
+  const curvature = (route.headingAt(drive.distance + 2) - route.headingAt(drive.distance - 2)) / 4;
+  drive.steering = Math.atan(WHEELBASE * curvature);
+  drive.x = pose.x + Math.cos(pose.heading) * drive.offset - Math.sin(drive.yaw) * WHEELBASE / 2;
+  drive.z = pose.z - Math.sin(pose.heading) * drive.offset - Math.cos(drive.yaw) * WHEELBASE / 2;
 }

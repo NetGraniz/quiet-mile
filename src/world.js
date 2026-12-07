@@ -3,6 +3,8 @@ import '@babylonjs/loaders/glTF/index.js';
 import impalaUrl from './chevrolet-impala-1967.glb?url';
 import { Color3 } from '@babylonjs/core/Maths/math.color.js';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
+import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture.js';
+import { Texture } from '@babylonjs/core/Materials/Textures/texture.js';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js';
 import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData.js';
@@ -37,6 +39,7 @@ function toMesh(name, data, parent, material, scene) {
   vertices.positions = data.positions;
   vertices.indices = data.indices;
   vertices.colors = data.colors;
+  if (data.uvs) vertices.uvs = data.uvs;
   vertices.normals = [];
   VertexData.ComputeNormals(data.positions, data.indices, vertices.normals);
   vertices.applyToMesh(mesh);
@@ -82,11 +85,29 @@ function addPost(data, x, y, z, width, height, color) {
 }
 
 export function createWorld(scene, route, seed) {
-  const surface = new StandardMaterial('land and pavement', scene);
+  const surface = new StandardMaterial('terrain and road markings', scene);
   surface.diffuseColor = Color3.White();
   surface.specularColor = Color3.Black();
   surface.backFaceCulling = false;
   surface.freeze();
+
+  const asphalt = new StandardMaterial('asphalt', scene);
+  asphalt.diffuseColor = Color3.White();
+  asphalt.specularColor = new Color3(0.065, 0.065, 0.06);
+  const grain = seededRandom(seed + '/asphalt');
+  const size = 128;
+  const pixels = new Uint8Array(size * size * 4);
+  for (let i = 0; i < pixels.length; i += 4) {
+    const stone = grain();
+    const value = Math.round(52 + stone * 43 + (stone > 0.93 ? 25 : 0));
+    pixels.set([value, value - 2, value - 5, 255], i);
+  }
+  asphalt.diffuseTexture = RawTexture.CreateRGBATexture(pixels, size, size, scene, true, false,
+    Texture.TRILINEAR_SAMPLINGMODE);
+  asphalt.diffuseTexture.wrapU = Texture.WRAP_ADDRESSMODE;
+  asphalt.diffuseTexture.wrapV = Texture.WRAP_ADDRESSMODE;
+  asphalt.diffuseTexture.anisotropicFilteringLevel = 8;
+  asphalt.freeze();
   const chunks = new Map();
   let current = null;
   let origin = { x: 0, z: 0 };
@@ -96,11 +117,13 @@ export function createWorld(scene, route, seed) {
     const anchor = route.sample(start);
     const root = new TransformNode(`road chunk ${index}`, scene);
     const land = geometry();
+    const road = { ...geometry(), uvs: [] };
+    const roadOffsets = [-ROAD_HALF_WIDTH, -2, 0, 2, ROAD_HALF_WIDTH];
     const vegetation = geometry();
     const markings = geometry();
     const random = seededRandom(`${seed}/scenery/${index}`);
     const offsets = [-290, -160, -90, -52, -31, -VERGE_LIMIT, -18, -14, -10, -7, -SHOULDER_EDGE,
-      -ROAD_HALF_WIDTH, -2, 0, 2, ROAD_HALF_WIDTH, SHOULDER_EDGE, 7, 10, 14, 18, VERGE_LIMIT, 31, 52, 90, 160, 290];
+      -ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, 7, 10, 14, 18, VERGE_LIMIT, 31, 52, 90, 160, 290];
 
     function localPoint(data, pose, offset, y, color) {
       return point(data, pose.x - anchor.x + Math.cos(pose.heading) * offset, y,
@@ -122,18 +145,27 @@ export function createWorld(scene, route, seed) {
       const distance = start + row * STRIP_STEP;
       const pose = route.sample(distance);
       const biome = route.biomeAt(distance);
-      const band = Math.sin(distance * 2.71) * 0.045;
       for (let column = 0; column < offsets.length; column++) {
         const offset = offsets[column];
-        const asphalt = Math.abs(offset) <= ROAD_HALF_WIDTH;
-        const shoulder = Math.abs(offset) <= SHOULDER_EDGE;
-        const color = asphalt ? [0.235, 0.25, 0.25] : shoulder ? [0.38, 0.37, 0.31] : biome.ground;
-        const factor = 0.96 + band + Math.cos(distance * 0.15 + offset) * 0.035;
+        const color = Math.abs(offset) <= SHOULDER_EDGE ? [0.38, 0.37, 0.31] : biome.ground;
+        const factor = 0.96 + Math.cos(distance * 0.15 + offset) * 0.035;
         const y = roadsideHeight(distance, offset, biome.hills);
         const vertex = localPoint(land, pose, offset, y, tint(color, factor));
-        if (row > 0 && column > 0) {
+        if (row > 0 && column > 0 && offset !== ROAD_HALF_WIDTH) {
           const prior = vertex - offsets.length;
           quad(land, prior - 1, prior, vertex - 1, vertex);
+        }
+      }
+      for (let column = 0; column < roadOffsets.length; column++) {
+        const offset = roadOffsets[column];
+        const laneWear = Math.exp(-((Math.abs(offset) - 2) ** 2));
+        const shade = 0.91 + laneWear * 0.11 + Math.sin(distance * 0.21) * 0.045;
+        const y = roadsideHeight(distance, offset, biome.hills);
+        const vertex = localPoint(road, pose, offset, y, [shade, shade, shade]);
+        road.uvs.push(offset / 2, (distance - start) / 2);
+        if (row > 0 && column > 0) {
+          const prior = vertex - roadOffsets.length;
+          quad(road, prior - 1, prior, vertex - 1, vertex);
         }
       }
       if (row < CHUNK_LENGTH / STRIP_STEP) {
@@ -174,7 +206,8 @@ export function createWorld(scene, route, seed) {
       }
     }
 
-    toMesh('terrain and road', land, root, surface, scene);
+    toMesh('terrain', land, root, surface, scene);
+    toMesh('asphalt road', road, root, asphalt, scene);
     toMesh('road markings', markings, root, surface, scene);
     toMesh('roadside scenery', vegetation, root, surface, scene);
     return { anchor, root };

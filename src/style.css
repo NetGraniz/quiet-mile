@@ -28,7 +28,25 @@ body { margin: 0; }
     linear-gradient(180deg, #617f7b 0%, #9baba0 25%, #d3bd9f 48%, #cbb498 59%, #878c76 80%);
 }
 
-#road-view { display: block; touch-action: none; }
+#road-view { display: block; touch-action: none; cursor: grab; }
+#road-view:active { cursor: grabbing; }
+
+#autopilot {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  padding: 8px 12px;
+  color: inherit;
+  background: #1a201bde;
+  border: 1px solid #978367;
+  font: inherit;
+  cursor: pointer;
+}
+
+#autopilot[aria-pressed="true"] {
+  background: #e9e5d3;
+  color: #151a16;
+}
 
 .speedometer {
   position: absolute;

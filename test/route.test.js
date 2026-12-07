@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CHUNK_LENGTH, DEFAULT_SEED, createRoute } from '../src/route.js';
-import { VERGE_LIMIT, advanceDrive, createDrive, vehicleHeights, vehiclePosition } from '../src/driving.js';
+import { CHUNK_LENGTH, DEFAULT_SEED, MAX_SPEED, ROAD_HALF_WIDTH, createRoute } from '../src/route.js';
+import { VERGE_LIMIT, advanceAutopilot, advanceDrive, createDrive, vehicleHeights, vehiclePosition } from '../src/driving.js';
 
 test('seeded road sampling is stable across chunk boundaries and visit order', () => {
   const route = createRoute(DEFAULT_SEED);
@@ -83,4 +83,22 @@ test('terrain varies in elevation and free steering reaches the wider verge', ()
   assert.equal(drive.yaw, Math.PI / 2);
   assert.ok(Math.abs(vehiclePosition(drive).x - VERGE_LIMIT) < 1e-6);
   assert.ok(drive.speed < 0.01);
+});
+
+test('autopilot returns to the right lane and holds 375 km/h through bends', () => {
+  const route = createRoute(DEFAULT_SEED);
+  const drive = createDrive(route);
+  drive.x = drive.offset = -10;
+  const dt = 1 / 60;
+  for (let frame = 0; frame < 3900; frame++) {
+    advanceAutopilot(drive, route, dt);
+    const { x, z } = vehiclePosition(drive);
+    assert.ok(Math.abs(route.locate(x, z, drive.distance).offset - drive.offset) < 1e-6);
+    if (frame > 1200) {
+      assert.equal(drive.speed, MAX_SPEED);
+      assert.ok(Math.abs(drive.offset) < ROAD_HALF_WIDTH);
+    }
+  }
+  assert.equal(Math.round(drive.speed * 3.6), 375);
+  assert.ok(drive.distance > 5000);
 });
