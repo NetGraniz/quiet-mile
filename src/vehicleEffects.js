@@ -51,7 +51,7 @@ export function createVehicleEffects(scene, body) {
   const exhaust = new TransformNode('exhaust outlet', scene);
   exhaust.parent = body;
   exhaust.position.set(-0.72, 0.40, -2.53);
-  const smoke = new ParticleSystem('exhaust vapor', 120, scene);
+  const smoke = new ParticleSystem('exhaust vapor', 160, scene);
   const size = 32;
   const pixels = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
@@ -89,7 +89,7 @@ export function createVehicleEffects(scene, body) {
   smoke.minLifeTime = 0.34;
   smoke.maxLifeTime = 0.68;
   smoke.minEmitPower = smoke.maxEmitPower = 1;
-  smoke.addSizeGradient(0, 0.18, 0.23);
+  smoke.addSizeGradient(0, 0.22, 0.29);
   smoke.addSizeGradient(1, 0.55, 0.82);
   smoke.start();
   return (dt, braking, speed, heading, originShift, throttle) => {
@@ -110,9 +110,12 @@ export function createVehicleEffects(scene, body) {
       previous.copyFrom(current);
       initialized = true;
     }
-    const flow = speed * 0.83 - 1.1;
+    const flow = speed * 0.91 - 1.1;
     velocity.set(Math.sin(heading) * flow, 0, Math.cos(heading) * flow);
-    remainder += dt * ((throttle ? 20 : 12) + Math.min(90, Math.abs(speed) * 0.86));
+    const pace = Math.min(1, Math.abs(speed) / 100);
+    smoke.color1.a = 0.19 - pace * 0.11;
+    smoke.color2.a = 0.12 - pace * 0.07;
+    remainder += dt * ((throttle ? 20 : 12) + Math.min(120, Math.abs(speed) * 1.15));
     emitted = 0;
     frameEmission = Math.floor(remainder);
     remainder -= frameEmission;
