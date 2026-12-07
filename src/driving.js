@@ -4,7 +4,8 @@ export const START_DISTANCE = 64;
 export const WHEELBASE = 2.84;
 export const VERGE_LIMIT = 22.5;
 const MAX_STEERING = 0.54;
-const MAX_CORNERING_ACCELERATION = 9.5;
+const LOW_SPEED_CORNERING = 9.5;
+const HIGH_SPEED_CORNERING = 17;
 const SHIFT_SPEEDS = [48, 92, 146, 215, 292].map((speed) => speed / 3.6);
 const REVERSE_LIMIT = 35 / 3.6;
 const CRUISE_LANE = 1.9;
@@ -61,10 +62,11 @@ export function advanceDrive(drive, route, { steer, gas, brake, reverse = false 
     drive.speed = desired * Math.min(desired < 0 ? REVERSE_LIMIT : MAX_SPEED, Math.max(0, speed));
   }
 
-  const steeringLimit = Math.min(MAX_STEERING,
-    Math.atan2(MAX_CORNERING_ACCELERATION * traction * WHEELBASE, drive.speed ** 2));
+  const agility = Math.min(1, Math.max(0, (Math.abs(drive.speed) - 22) / 64));
+  const lateralGrip = LOW_SPEED_CORNERING + (HIGH_SPEED_CORNERING - LOW_SPEED_CORNERING) * agility;
+  const steeringLimit = Math.min(MAX_STEERING, Math.atan2(lateralGrip * traction * WHEELBASE, drive.speed ** 2));
   const target = steer * steeringLimit;
-  drive.steering += (target - drive.steering) * (1 - Math.exp(-12 * dt));
+  drive.steering += (target - drive.steering) * (1 - Math.exp(-(12 + 5 * agility) * dt));
   drive.steering = Math.max(-steeringLimit, Math.min(steeringLimit, drive.steering));
 
   const travel = drive.speed * Math.cos(pitch) * dt;

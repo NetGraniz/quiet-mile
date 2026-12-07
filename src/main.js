@@ -113,6 +113,7 @@ function initialize() {
   let cameraPointer = null;
   let cameraYaw = 0;
   let cameraPitch = 0;
+  let chaseHeading = drive.yaw;
   let bodyPitch = 0;
   let bodyRoll = 0;
   let lastSpeed = 0;
@@ -149,7 +150,7 @@ function initialize() {
   });
 
   function renderCar(dt, braking = false, throttle = false) {
-    const rebased = world.stream(drive.distance);
+    const originShift = world.stream(drive.distance);
     world.update(dt);
     updateSky(dt);
 
@@ -177,7 +178,7 @@ function initialize() {
     const shiftKick = shiftDirection * 0.012 * Math.sin(Math.PI * shiftProgress) ** 2;
     car.rotation.y = drive.yaw;
     tiltBody(bodyPitch - Math.atan2(front - rear, WHEELBASE) + shiftKick, bodyRoll);
-    updateVehicleEffects?.(braking, drive.speed, rebased, throttle);
+    updateVehicleEffects?.(dt, braking, drive.speed, drive.yaw, originShift, throttle);
     sun.position.copyFrom(car.position).addInPlaceFromFloats(-sun.direction.x * 74,
       -sun.direction.y * 74, -sun.direction.z * 74);
     const cosine = Math.cos(drive.yaw);
@@ -191,8 +192,11 @@ function initialize() {
       spin.rotation.x = (drive.wheelTravel / radius) % (2 * Math.PI);
     }
 
-    const forwardX = Math.sin(drive.yaw);
-    const forwardZ = Math.cos(drive.yaw);
+    const headingError = Math.atan2(Math.sin(drive.yaw - chaseHeading), Math.cos(drive.yaw - chaseHeading));
+    const headingLag = dt > 0 ? headingError * Math.exp(-4.2 * dt) : 0;
+    chaseHeading = drive.yaw - Math.max(-0.16, Math.min(0.16, headingLag));
+    const forwardX = Math.sin(chaseHeading);
+    const forwardZ = Math.cos(chaseHeading);
     const wide = canvas.clientWidth >= 720;
     const pace = Math.abs(drive.speed) / MAX_SPEED;
     const orbitResponse = dt > 0 ? 1 - Math.exp(-19 * dt) : 1;
@@ -203,7 +207,7 @@ function initialize() {
     const rise = wide ? 4.2 : 4.6;
     const angle = Math.atan2(rise, trailing) + cameraPitch;
     const radius = Math.hypot(trailing, rise);
-    const heading = drive.yaw + cameraYaw;
+    const heading = chaseHeading + cameraYaw;
     const horizontal = radius * Math.cos(angle);
     const lookAhead = 5 * (0.5 + 0.5 * Math.cos(cameraYaw)) ** 4;
     const eyeX = x - Math.sin(heading) * horizontal;

@@ -380,7 +380,8 @@ export function createWorld(scene, route, seed, shadows) {
 
   function stream(distance) {
     const index = Math.floor(distance / CHUNK_LENGTH);
-    if (index === current) return false;
+    if (index === current) return null;
+    const previousOrigin = origin;
     current = index;
     origin = route.sample(index * CHUNK_LENGTH);
     for (const [key, chunk] of chunks) {
@@ -394,7 +395,7 @@ export function createWorld(scene, route, seed, shadows) {
       const { anchor, root } = chunks.get(key);
       root.position.set(anchor.x - origin.x, 0, anchor.z - origin.z);
     }
-    return true;
+    return new Vector3(previousOrigin.x - origin.x, 0, previousOrigin.z - origin.z);
   }
 
   function position(x, y, z) {

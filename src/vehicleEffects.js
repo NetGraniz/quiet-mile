@@ -51,7 +51,7 @@ export function createVehicleEffects(scene, body) {
   const exhaust = new TransformNode('exhaust outlet', scene);
   exhaust.parent = body;
   exhaust.position.set(-0.72, 0.40, -2.53);
-  const smoke = new ParticleSystem('exhaust vapor', 32, scene);
+  const smoke = new ParticleSystem('exhaust vapor', 120, scene);
   const size = 32;
   const pixels = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
@@ -65,23 +65,57 @@ export function createVehicleEffects(scene, body) {
   smoke.particleTexture = RawTexture.CreateRGBATexture(pixels, size, size, scene, false, false,
     Texture.BILINEAR_SAMPLINGMODE);
   smoke.emitter = exhaust;
-  smoke.createBoxEmitter(new Vector3(-0.20, 0.15, -1), new Vector3(0.20, 0.48, -0.65),
-    new Vector3(-0.02, -0.02, 0), new Vector3(0.02, 0.02, 0));
+  smoke.updateSpeed = 1 / 60;
+  smoke.manualEmitCount = 0;
+  const previous = Vector3.Zero();
+  const current = Vector3.Zero();
+  const velocity = Vector3.Zero();
+  let initialized = false;
+  let remainder = 0;
+  let emitted = 0;
+  smoke.startPositionFunction = (_matrix, position) => {
+    const progress = (emitted++ + 0.5) / Math.max(1, frameEmission);
+    Vector3.LerpToRef(previous, current, progress, position);
+  };
+  smoke.startDirectionFunction = (_matrix, direction) => {
+    direction.copyFrom(velocity).addInPlaceFromFloats((Math.random() - 0.5) * 0.25,
+      0.27 + Math.random() * 0.28, (Math.random() - 0.5) * 0.25);
+  };
+  let frameEmission = 0;
   smoke.blendMode = ParticleSystem.BLENDMODE_STANDARD;
-  smoke.color1 = new Color4(0.72, 0.74, 0.75, 0.25);
-  smoke.color2 = new Color4(0.80, 0.79, 0.77, 0.16);
+  smoke.color1 = new Color4(0.72, 0.74, 0.75, 0.19);
+  smoke.color2 = new Color4(0.80, 0.79, 0.77, 0.12);
   smoke.colorDead = new Color4(0.76, 0.77, 0.78, 0);
-  smoke.minLifeTime = 0.40;
-  smoke.maxLifeTime = 0.95;
-  smoke.minEmitPower = 0.45;
-  smoke.maxEmitPower = 1.15;
-  smoke.addSizeGradient(0, 0.11, 0.18);
-  smoke.addSizeGradient(1, 0.42, 0.64);
+  smoke.minLifeTime = 0.34;
+  smoke.maxLifeTime = 0.68;
+  smoke.minEmitPower = smoke.maxEmitPower = 1;
+  smoke.addSizeGradient(0, 0.18, 0.23);
+  smoke.addSizeGradient(1, 0.55, 0.82);
   smoke.start();
-  return (braking, speed, rebased, throttle) => {
+  return (dt, braking, speed, heading, originShift, throttle) => {
     tail.emissiveColor.set(braking ? 2.25 : 0.68, braking ? 0.14 : 0.035, braking ? 0.059 : 0.014);
     for (const lens of reverseLamps) lens.material = speed < 0 ? backup : tail;
-    if (rebased) smoke.reset();
-    smoke.emitRate = throttle ? 16 : 8;
+    if (dt === 0) {
+      smoke.reset();
+      initialized = false;
+    } else if (originShift) {
+      current.addInPlace(originShift);
+      for (const particle of smoke.particles) particle.position.addInPlace(originShift);
+    }
+
+    previous.copyFrom(current);
+    exhaust.computeWorldMatrix(true);
+    current.copyFrom(exhaust.absolutePosition);
+    if (!initialized) {
+      previous.copyFrom(current);
+      initialized = true;
+    }
+    const flow = speed * 0.83 - 1.1;
+    velocity.set(Math.sin(heading) * flow, 0, Math.cos(heading) * flow);
+    remainder += dt * ((throttle ? 20 : 12) + Math.min(90, Math.abs(speed) * 0.86));
+    emitted = 0;
+    frameEmission = Math.floor(remainder);
+    remainder -= frameEmission;
+    smoke.manualEmitCount = frameEmission;
   };
 }
