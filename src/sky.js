@@ -51,7 +51,8 @@ const fragmentSource = `
     sky += vec3(0.56, 0.24, 0.075) * pow(facingSun, 12.0) *
       smoothstep(-0.18, 0.14, sunDirection.y);
     float disc = smoothstep(0.99950, 0.99979, facingSun);
-    sky += vec3(3.2, 2.25, 1.25) * disc;
+    sky += vec3(4.7, 3.18, 1.77) * disc;
+    sky += vec3(0.42, 0.23, 0.10) * pow(facingSun, 100.0) * daylight;
     float moon = smoothstep(0.99965, 0.99987, max(dot(ray, -sunDirection), 0.0));
     sky += vec3(0.76, 0.85, 0.99) * moon * (1.0 - daylight);
 
@@ -81,4 +82,14 @@ export function createSky(scene) {
     material.setFloat('daylight', daylight);
     material.setFloat('elapsed', elapsed);
   };
+}
+
+const DAY_SECONDS = 10 * 60;
+const NIGHT_SECONDS = 4 * 60;
+
+export function solarAngle(elapsed) {
+  const time = elapsed % (DAY_SECONDS + NIGHT_SECONDS);
+  return time < DAY_SECONDS
+    ? Math.PI * time / DAY_SECONDS
+    : Math.PI * (1 + (time - DAY_SECONDS) / NIGHT_SECONDS);
 }

@@ -10,7 +10,7 @@ const STRAIGHT_START = 160;
 const BIOME_LENGTH = 3200;
 const MIX_LENGTH = 520;
 const SITE_BLEND = 24;
-const PAVED_APPROACH = 80;
+const PAVED_APPROACH = 240;
 const STOPOVERS = [
   ['gun-shop-schneiders-gun-shop', 6.0, 8.2, 0],
   ['modular-motel', 24.5, 11, 0],
@@ -165,7 +165,7 @@ export function createRoute(seed) {
     const random = seededRandom(seed + '/landmarks/' + index);
     const result = [];
     const start = index * CHUNK_LENGTH;
-    // Keep every grading envelope inside its owning chunk.
+    // Keep each building and its paved lot inside its owning chunk.
     if (index >= 0 && random() < 0.57) {
       const [model, width, depth, rotation] = STOPOVERS[Math.floor(random() * STOPOVERS.length)];
       const distance = start + 100 + random() * 120;
@@ -201,17 +201,41 @@ export function createRoute(seed) {
     return result;
   }
 
+  const approaches = new Map();
+
+  function approachesAt(index) {
+    if (!approaches.has(index)) {
+      const start = index * CHUNK_LENGTH;
+      const end = start + CHUNK_LENGTH;
+      const nearby = [index - 1, index, index + 1].flatMap(sitesAt).filter((site) => {
+        const reach = site.halfLength + (site.approach ?? SITE_BLEND);
+        return site.distance + reach > start && site.distance - reach < end;
+      });
+      approaches.set(index, nearby);
+    }
+    return approaches.get(index);
+  }
+
   function heightAt(distance, offset, biome = biomeAt(distance)) {
     let height = baseTerrain(distance, offset, biome);
     const absolute = Math.abs(offset);
-    for (const site of sitesAt(Math.floor(distance / CHUNK_LENGTH))) {
+    let remaining = 1;
+    let weightedHeight = 0;
+    let weights = 0;
+    for (const site of approachesAt(Math.floor(distance / CHUNK_LENGTH))) {
       const beyond = Math.abs(distance - site.distance) - site.halfLength;
       const sameSide = Math.sign(offset) === Math.sign(site.offset);
       if (site.paved) {
         const edge = sameSide ? site.outer : SHOULDER_EDGE;
         const t = Math.max(0, Math.min(1, beyond / site.approach));
         const along = 1 - t ** 3 * (10 + t * (-15 + 6 * t));
-        height = lerp(height, site.height, along * (1 - smoothstep((absolute - edge) / SITE_BLEND)));
+        const crossBlend = offset > 0 && !sameSide ? lerp(SITE_BLEND, 4, biome.cover.coast) : SITE_BLEND;
+        const influence = along * (1 - smoothstep((absolute - edge) / crossBlend));
+        if (influence >= 1) return site.height;
+        const weight = influence / (1 - influence);
+        weightedHeight += site.height * weight;
+        weights += weight;
+        remaining *= 1 - influence;
       } else if (sameSide) {
         const along = 1 - smoothstep(beyond / SITE_BLEND);
         const outer = 1 - smoothstep((absolute - site.outer) / SITE_BLEND);
@@ -219,10 +243,10 @@ export function createRoute(seed) {
         height = lerp(height, site.height, along * outer * inner);
       }
     }
-    return height;
+    return weights > 0 ? lerp(height, weightedHeight / weights, 1 - remaining) : height;
   }
 
-  return { sample, locate, biomeAt, headingAt, heightAt, sitesAt };
+  return { sample, locate, biomeAt, headingAt, heightAt, sitesAt, approachesAt };
 }
 
 export function lerp(a, b, amount) {

@@ -6,7 +6,7 @@ import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.
 import { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline.js';
 import { SSAO2RenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/ssao2RenderingPipeline.js';
 import { createVehicleEffects } from './vehicleEffects.js';
-import { createSky } from './sky.js';
+import { createSky, solarAngle } from './sky.js';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight.js';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color.js';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
@@ -61,10 +61,10 @@ function initialize() {
   const sun = new DirectionalLight('evening light', new Vector3(-0.045, -0.18, -0.98).normalize(), scene);
   sun.diffuse = Color3.FromHexString('#ffd3a9');
   sun.intensity = 1.50;
-  sun.shadowFrustumSize = 110;
+  sun.shadowFrustumSize = 220;
   sun.shadowMinZ = 0.1;
-  sun.shadowMaxZ = 155;
-  const shadows = new ShadowGenerator(1536, sun);
+  sun.shadowMaxZ = 310;
+  const shadows = new ShadowGenerator(2048, sun);
   shadows.usePercentageCloserFiltering = engine.webGLVersion > 1;
   shadows.bias = 0.0025;
   shadows.normalBias = 0.035;
@@ -80,7 +80,7 @@ function initialize() {
   let elapsed = 0;
   function updateLight(dt) {
     elapsed += dt;
-    const angle = (0.30 + elapsed / 180) * 2 * Math.PI;
+    const angle = solarAngle(elapsed);
     solarDirection.set(Math.cos(angle) * 0.82, Math.sin(angle), 0.53).normalize();
     const day = smoothstep((solarDirection.y + 0.14) / 0.41);
     const noon = smoothstep(solarDirection.y / 0.58);
@@ -90,7 +90,8 @@ function initialize() {
     sun.direction.normalize();
     sun.intensity = night
       ? 0.16 * smoothstep((-solarDirection.y - 0.08) / 0.28)
-      : 1.58 * smoothstep((solarDirection.y + 0.08) / 0.44);
+      : 2.08 * smoothstep((solarDirection.y + 0.08) / 0.44);
+    sun.specular.set(0.65 + 0.85 * noon, 0.68 + 0.64 * noon, 0.79 + 0.35 * noon);
     if (night) sun.diffuse.copyFrom(moonlight);
     else Color3.LerpToRef(duskSun, noonSun, noon, sun.diffuse);
     skyLight.intensity = 0.25 + 0.24 * day;
@@ -119,9 +120,9 @@ function initialize() {
 
   const post = new DefaultRenderingPipeline('sun bloom', true, scene, [camera]);
   post.bloomEnabled = true;
-  post.bloomThreshold = 0.82;
-  post.bloomWeight = 0.22;
-  post.bloomKernel = 52;
+  post.bloomThreshold = 0.88;
+  post.bloomWeight = 0.33;
+  post.bloomKernel = 60;
   post.bloomScale = 0.5;
 
   const { car, wheels, bodyMotion, tiltBody, ready } = createCar(scene, shadows);
@@ -222,8 +223,8 @@ function initialize() {
     car.rotation.y = drive.yaw;
     tiltBody(bodyPitch + terrainPitch + shiftKick, bodyRoll + terrainRoll);
     updateVehicleEffects(dt, braking, drive.speed, terrainPitch, throttle, daylight, modelReady);
-    sun.position.copyFrom(car.position).addInPlaceFromFloats(-sun.direction.x * 74,
-      -sun.direction.y * 74, -sun.direction.z * 74);
+    sun.position.copyFrom(car.position).addInPlaceFromFloats(-sun.direction.x * 148,
+      -sun.direction.y * 148, -sun.direction.z * 148);
     for (const [index, { pivot, spin, steer, radius }] of wheels.entries()) {
       pivot.position.y = contacts[index].height - height + radius;
       pivot.rotation.y = steer * drive.steering;

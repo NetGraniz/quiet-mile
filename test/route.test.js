@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { solarAngle } from '../src/sky.js';
 import { CHUNK_LENGTH, DEFAULT_SEED, MAX_SPEED, ROAD_HALF_WIDTH, createRoute } from '../src/route.js';
 import { VERGE_LIMIT, advanceAutopilot, advanceDrive, createDrive, fitWheelPlane, selectGear, vehicleHeights, vehiclePosition } from '../src/driving.js';
 
@@ -201,9 +202,9 @@ test('roadside approaches meet flat lots without a sharp change in grade', () =>
   const route = createRoute(DEFAULT_SEED);
   for (let index = 0; index < 96; index++) {
     for (const site of route.sitesAt(index).filter((site) => site.paved)) {
-      assert.ok(site.approach >= 75);
-      assert.ok(site.distance - site.halfLength - site.approach >= index * CHUNK_LENGTH);
-      assert.ok(site.distance + site.halfLength + site.approach <= (index + 1) * CHUNK_LENGTH);
+      assert.equal(site.approach, 240);
+      assert.ok(route.approachesAt(index - 1).includes(site));
+      assert.ok(route.approachesAt(index + 1).includes(site));
       for (let delta = -site.halfLength - site.approach; delta <= site.halfLength + site.approach; delta++) {
         const d = site.distance + delta;
         const changeInGrade = route.heightAt(d + 1, 0) - 2 * route.heightAt(d, 0) + route.heightAt(d - 1, 0);
@@ -211,4 +212,33 @@ test('roadside approaches meet flat lots without a sharp change in grade', () =>
       }
     }
   }
+});
+
+test('the sun stays above the horizon for ten minutes and below it for four', () => {
+  assert.equal(solarAngle(0), 0);
+  assert.equal(solarAngle(300), Math.PI / 2);
+  assert.equal(solarAngle(600), Math.PI);
+  assert.equal(solarAngle(720), Math.PI * 1.5);
+  assert.equal(solarAngle(840), 0);
+});
+
+test('manual steering can match the sharpest serpentine bend at top speed', () => {
+  const route = createRoute(DEFAULT_SEED);
+  let distance = 13500;
+  let curvature = 0;
+  for (let d = 13080; d < 15720; d += 2) {
+    const candidate = (route.headingAt(d + 1) - route.headingAt(d - 1)) / 2;
+    if (Math.abs(candidate) > Math.abs(curvature)) {
+      distance = d;
+      curvature = candidate;
+    }
+  }
+  const pose = route.sample(distance);
+  const drive = { ...createDrive(route), ...pose, distance, offset: 0, speed: MAX_SPEED,
+    x: pose.x - 1.42 * Math.sin(pose.heading), z: pose.z - 1.42 * Math.cos(pose.heading), yaw: pose.heading };
+  const before = drive.yaw;
+  for (let frame = 0; frame < 12; frame++) {
+    advanceDrive(drive, route, { gas: true, brake: false, steer: Math.sign(curvature) }, 1 / 60);
+  }
+  assert.ok(Math.abs(drive.yaw - before) / 0.2 >= Math.abs(curvature) * MAX_SPEED);
 });

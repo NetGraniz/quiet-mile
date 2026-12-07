@@ -233,7 +233,7 @@ export function createWorld(scene, route, seed, shadows) {
 
   const asphalt = new StandardMaterial('asphalt', scene);
   asphalt.diffuseColor = Color3.White();
-  asphalt.specularColor = new Color3(0.065, 0.065, 0.06);
+  asphalt.specularColor = new Color3(0.105, 0.100, 0.087);
   const grain = seededRandom(seed + '/asphalt');
   const size = 128;
   const pixels = new Uint8Array(size * size * 4);
@@ -299,9 +299,14 @@ export function createWorld(scene, route, seed, shadows) {
       const side = Math.sign(site.offset);
       for (const offset of [site.inner, site.outer, site.outer + 8, site.outer + 16, site.outer + 24]) offsets.push(side * offset);
       if (!site.paved) offsets.push(side * (site.inner - 24), side * (site.inner - 12));
+    }
+    for (const site of route.approachesAt(index)) {
+      const blend = site.approach ?? 24;
       for (const edge of [-1, 1]) {
-        const blend = site.approach ?? 24;
-        rows.push(site.distance + edge * site.halfLength, site.distance + edge * (site.halfLength + blend));
+        for (const radius of [site.halfLength, site.halfLength + blend]) {
+          const distance = site.distance + edge * radius;
+          if (distance > start && distance < start + CHUNK_LENGTH) rows.push(distance);
+        }
       }
     }
     const columns = Array.from(new Set(offsets)).sort((a, b) => a - b);
@@ -531,7 +536,7 @@ export function createWorld(scene, route, seed, shadows) {
     shadowCell = cell;
     // Render the full scene, but skip shadow casters too far to reach the local shadow map.
     for (const [mesh, state] of vegetationCasters) {
-      const active = Math.abs(state.center - cell * 20) < 250;
+      const active = Math.abs(state.center - cell * 20) < 500;
       if (active === state.active) continue;
       state.active = active;
       if (active) shadows.addShadowCaster(mesh, false);
