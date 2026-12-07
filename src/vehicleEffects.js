@@ -21,6 +21,8 @@ export function createVehicleEffects(scene, body) {
   const tail = lampMaterial('tail and stop lamps', new Color3(0.68, 0.035, 0.014));
   const backup = lampMaterial('reverse lights', new Color3(0.98, 0.94, 0.78));
   const reverseLamps = [];
+  const headlights = [];
+  const lenses = [];
   for (const side of [-1, 1]) {
     for (const [x, width] of [[0.708, 0.154], [0.548, 0.128]]) {
       const lens = CreateSphere('headlamp lens', { diameterX: width, diameterY: 0.112, diameterZ: 0.032, segments: 8 }, scene);
@@ -28,15 +30,18 @@ export function createVehicleEffects(scene, body) {
       lens.parent = body;
       lens.material = head;
       lens.isPickable = false;
+      lens.setEnabled(false);
+      lenses.push(lens);
     }
 
     const beam = new SpotLight('wide low beam', new Vector3(side * 0.70, 0.57, 2.28),
-      new Vector3(side * 0.035, -0.095, 1).normalize(), 0.70, 12, scene);
+      new Vector3(side * 0.045, -0.075, 1).normalize(), 0.92, 26, scene);
     beam.parent = body;
     beam.diffuse = new Color3(1, 0.86, 0.66);
     beam.specular = new Color3(0.28, 0.23, 0.17);
-    beam.range = 48;
-    beam.intensity = 1.42;
+    beam.range = 95;
+    beam.intensity = 0;
+    headlights.push(beam);
 
     for (const [index, x] of [0.49, 0.64, 0.79].entries()) {
       const lens = CreateBox('rear lamp segment', { width: 0.119, height: 0.055, depth: 0.016 }, scene);
@@ -44,6 +49,8 @@ export function createVehicleEffects(scene, body) {
       lens.parent = body;
       lens.material = tail;
       lens.isPickable = false;
+      lens.setEnabled(false);
+      lenses.push(lens);
       if (index === 0) reverseLamps.push(lens);
     }
   }
@@ -80,7 +87,15 @@ export function createVehicleEffects(scene, body) {
   smoke.addSizeGradient(0, 0.22, 0.29);
   smoke.addSizeGradient(1, 0.55, 0.82);
   smoke.start();
-  return (dt, braking, speed, roadPitch, throttle) => {
+  smoke.emitRate = 0;
+  let activated = false;
+  return (dt, braking, speed, roadPitch, throttle, daylight, ready) => {
+    if (!ready) return;
+    if (!activated) {
+      for (const lens of lenses) lens.setEnabled(true);
+      activated = true;
+    }
+    for (const beam of headlights) beam.intensity = 0.30 + 10 * (1 - daylight);
     tail.emissiveColor.set(braking ? 2.25 : 0.68, braking ? 0.14 : 0.035, braking ? 0.059 : 0.014);
     for (const lens of reverseLamps) lens.material = speed < 0 ? backup : tail;
     if (dt === 0) smoke.reset();

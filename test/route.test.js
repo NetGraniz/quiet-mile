@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CHUNK_LENGTH, DEFAULT_SEED, MAX_SPEED, ROAD_HALF_WIDTH, createRoute } from '../src/route.js';
-import { VERGE_LIMIT, advanceAutopilot, advanceDrive, createDrive, selectGear, vehicleHeights, vehiclePosition } from '../src/driving.js';
+import { VERGE_LIMIT, advanceAutopilot, advanceDrive, createDrive, fitWheelPlane, selectGear, vehicleHeights, vehiclePosition } from '../src/driving.js';
 
 test('seeded road sampling is stable across chunk boundaries and visit order', () => {
   const route = createRoute(DEFAULT_SEED);
@@ -28,7 +28,9 @@ test('the route has true straights, large-radius curves, and metric length', () 
   for (let distance = 2; distance <= 24000; distance += 2) {
     const pose = route.sample(distance);
     assert.ok(pose.z > previous.z);
-    assert.ok(Math.abs(pose.heading - previous.heading) / 2 <= 1 / 1690);
+    const curvature = Math.abs(pose.heading - previous.heading) / 2;
+    const serpent = route.biomeAt(distance - 1).cover.serpent;
+    assert.ok(curvature <= (serpent > 0 ? 1 / 180 : 1 / 1690));
     length += Math.hypot(pose.x - previous.x, pose.z - previous.z);
     previous = pose;
   }
@@ -155,4 +157,41 @@ test('roadside sites are repeatable, grade their building footprints and preserv
     }
   }
   assert.equal(models.size, 5);
+});
+
+test('coast, desert and serpentine terrain blend and keep roadside approaches level', () => {
+  const route = createRoute(DEFAULT_SEED);
+  assert.equal(route.biomeAt(8000).key, 'desert');
+  assert.equal(route.biomeAt(11200).key, 'coast');
+  assert.equal(route.biomeAt(14400).key, 'serpent');
+  assert.ok(route.heightAt(11200, 120) < 0);
+  assert.ok(route.heightAt(11200, 0) > 5);
+  assert.ok(route.heightAt(14400, -60) - route.heightAt(14400, 60) > 44);
+  for (const distance of [6400, 9600, 12800, 16000]) {
+    for (const offset of [-20, 0, 45]) {
+      assert.ok(Math.abs(route.heightAt(distance + 0.01, offset) - route.heightAt(distance - 0.01, offset)) < 0.2);
+    }
+  }
+  for (let index = 0; index < 96; index++) {
+    for (const site of route.sitesAt(index).filter((site) => site.paved)) {
+      for (const offset of [-ROAD_HALF_WIDTH, 0, ROAD_HALF_WIDTH]) {
+        for (const along of [-site.halfLength, 0, site.halfLength]) {
+          assert.ok(Math.abs(route.heightAt(site.distance + along, offset) - site.height) < 1e-8);
+        }
+      }
+    }
+  }
+});
+
+test('body pitch and roll follow four tire contacts without moving the contact points', () => {
+  const points = [
+    { side: -0.8, axle: -1.4, height: 1.2 },
+    { side: 0.8, axle: -1.4, height: 1.6 },
+    { side: -0.8, axle: 1.4, height: 1.8 },
+    { side: 0.8, axle: 1.4, height: 2.2 },
+  ];
+  const pose = fitWheelPlane(points, 0, 0);
+  assert.ok(Math.abs(pose.height - 1.7) < 1e-8);
+  assert.ok(Math.abs(Math.tan(pose.pitch) + 0.6 / 2.8) < 1e-8);
+  assert.ok(Math.abs(Math.tan(pose.roll) - 0.4 / 1.6) < 1e-8);
 });

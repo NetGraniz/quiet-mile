@@ -10,8 +10,8 @@ import { createSky } from './sky.js';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight.js';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color.js';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
-import { DEFAULT_SEED, MAX_SPEED, createRoute } from './route.js';
-import { WHEELBASE, advanceAutopilot, advanceDrive, createDrive, selectGear, vehicleHeights, vehiclePosition } from './driving.js';
+import { DEFAULT_SEED, MAX_SPEED, createRoute, smoothstep } from './route.js';
+import { advanceAutopilot, advanceDrive, createDrive, fitWheelPlane, selectGear, vehicleHeights, vehiclePosition } from './driving.js';
 import { createCar, createWorld } from './world.js';
 import { setupRadio } from './radio.js';
 import './style.css';
@@ -57,10 +57,10 @@ function initialize() {
   const skyLight = new HemisphericLight('sky light', new Vector3(0, 1, 0), scene);
   skyLight.diffuse = Color3.FromHexString('#e1e9da');
   skyLight.groundColor = Color3.FromHexString('#777e75');
-  skyLight.intensity = 0.77;
+  skyLight.intensity = 0.46;
   const sun = new DirectionalLight('evening light', new Vector3(-0.045, -0.18, -0.98).normalize(), scene);
   sun.diffuse = Color3.FromHexString('#ffd3a9');
-  sun.intensity = 1.12;
+  sun.intensity = 1.50;
   sun.shadowFrustumSize = 110;
   sun.shadowMinZ = 0.1;
   sun.shadowMaxZ = 155;
@@ -68,8 +68,38 @@ function initialize() {
   shadows.usePercentageCloserFiltering = engine.webGLVersion > 1;
   shadows.bias = 0.0025;
   shadows.normalBias = 0.035;
-  shadows.setDarkness(0.22);
-  const updateSky = createSky(scene, sun.direction);
+  shadows.setDarkness(0.06);
+  const updateSky = createSky(scene);
+  const solarDirection = new Vector3();
+  const twilight = Color3.FromHexString('#df9b66');
+  const dayFog = Color3.FromHexString('#a7b7b8');
+  const nightFog = Color3.FromHexString('#131d35');
+  const duskSun = Color3.FromHexString('#ffb472');
+  const noonSun = Color3.FromHexString('#fff2dc');
+  const moonlight = Color3.FromHexString('#8baadc');
+  let elapsed = 0;
+  function updateLight(dt) {
+    elapsed += dt;
+    const angle = (0.30 + elapsed / 180) * 2 * Math.PI;
+    solarDirection.set(Math.cos(angle) * 0.82, Math.sin(angle), 0.53).normalize();
+    const day = smoothstep((solarDirection.y + 0.14) / 0.41);
+    const noon = smoothstep(solarDirection.y / 0.58);
+    const night = solarDirection.y < -0.08;
+    sun.direction.copyFrom(solarDirection).scaleInPlace(night ? 1 : -1);
+    sun.direction.y = -Math.max(0.12, Math.abs(sun.direction.y));
+    sun.direction.normalize();
+    sun.intensity = night
+      ? 0.16 * smoothstep((-solarDirection.y - 0.08) / 0.28)
+      : 1.58 * smoothstep((solarDirection.y + 0.08) / 0.44);
+    if (night) sun.diffuse.copyFrom(moonlight);
+    else Color3.LerpToRef(duskSun, noonSun, noon, sun.diffuse);
+    skyLight.intensity = 0.25 + 0.24 * day;
+    skyLight.diffuse.set(0.47 + 0.45 * day, 0.61 + 0.32 * day, 0.91 - 0.07 * day);
+    Color3.LerpToRef(nightFog, twilight, day, scene.fogColor);
+    Color3.LerpToRef(scene.fogColor, dayFog, noon, scene.fogColor);
+    updateSky(elapsed, solarDirection, day);
+    return day;
+  }
 
   const camera = new FreeCamera('chase camera', Vector3.Zero(), scene);
   camera.minZ = 0.21;
@@ -95,9 +125,10 @@ function initialize() {
   post.bloomScale = 0.5;
 
   const { car, wheels, bodyMotion, tiltBody, ready } = createCar(scene, shadows);
-  let updateVehicleEffects;
+  const updateVehicleEffects = createVehicleEffects(scene, bodyMotion);
+  let modelReady = false;
   ready.then(() => {
-    updateVehicleEffects = createVehicleEffects(scene, bodyMotion);
+    modelReady = true;
   }).catch((error) => {
     console.error(error);
     const message = document.getElementById('error');
@@ -116,6 +147,8 @@ function initialize() {
   let chaseHeading = drive.yaw;
   let bodyPitch = 0;
   let bodyRoll = 0;
+  let terrainPitch = 0;
+  let terrainRoll = 0;
   let lastSpeed = 0;
   let lastYaw = drive.yaw;
   let gear = 1;
@@ -151,12 +184,22 @@ function initialize() {
 
   function renderCar(dt, braking = false, throttle = false) {
     world.stream(drive.distance);
-    world.update(dt, drive.distance);
-    updateSky(dt);
-
+    const daylight = updateLight(dt);
     const { x, z } = vehiclePosition(drive);
     const { rear, front } = vehicleHeights(drive, route);
-    const height = (rear + front) / 2;
+    const cosine = Math.cos(drive.yaw);
+    const sine = Math.sin(drive.yaw);
+    const contacts = wheels.map(({ pivot, lateral }) => {
+      const side = pivot.position.x * lateral;
+      const axle = pivot.position.z;
+      const wheel = route.locate(x + cosine * side + sine * axle, z - sine * side + cosine * axle, drive.distance);
+      return { side, axle, height: route.heightAt(wheel.distance, wheel.offset) };
+    });
+    const groundPose = fitWheelPlane(contacts, rear, front);
+    const settle = dt > 0 ? 1 - Math.exp(-13 * dt) : 1;
+    terrainPitch += (groundPose.pitch - terrainPitch) * settle;
+    terrainRoll += (groundPose.roll - terrainRoll) * settle;
+    const height = groundPose.height;
     car.position.copyFrom(world.position(x, height, z));
     const response = dt > 0 ? 1 - Math.exp(-4.5 * dt) : 1;
     const acceleration = dt > 0 ? (drive.speed - lastSpeed) / dt : 0;
@@ -177,18 +220,12 @@ function initialize() {
     const shiftProgress = Math.min(1, shiftTime / 0.48);
     const shiftKick = shiftDirection * 0.012 * Math.sin(Math.PI * shiftProgress) ** 2;
     car.rotation.y = drive.yaw;
-    const roadPitch = -Math.atan2(front - rear, WHEELBASE);
-    tiltBody(bodyPitch + roadPitch + shiftKick, bodyRoll);
-    updateVehicleEffects?.(dt, braking, drive.speed, roadPitch, throttle);
+    tiltBody(bodyPitch + terrainPitch + shiftKick, bodyRoll + terrainRoll);
+    updateVehicleEffects(dt, braking, drive.speed, terrainPitch, throttle, daylight, modelReady);
     sun.position.copyFrom(car.position).addInPlaceFromFloats(-sun.direction.x * 74,
       -sun.direction.y * 74, -sun.direction.z * 74);
-    const cosine = Math.cos(drive.yaw);
-    const sine = Math.sin(drive.yaw);
-    for (const { pivot, spin, steer, radius, lateral } of wheels) {
-      const side = pivot.position.x * lateral;
-      const axle = pivot.position.z;
-      const wheel = route.locate(x + cosine * side + sine * axle, z - sine * side + cosine * axle, drive.distance);
-      pivot.position.y = route.heightAt(wheel.distance, wheel.offset) - height + radius;
+    for (const [index, { pivot, spin, steer, radius }] of wheels.entries()) {
+      pivot.position.y = contacts[index].height - height + radius;
       pivot.rotation.y = steer * drive.steering;
       spin.rotation.x = (drive.wheelTravel / radius) % (2 * Math.PI);
     }
@@ -219,6 +256,7 @@ function initialize() {
     const nextTarget = world.position(x + forwardX * lookAhead, height + 0.8, z + forwardZ * lookAhead);
     camera.position.copyFrom(nextEye);
     camera.setTarget(nextTarget);
+    world.update(dt, drive.distance, daylight, solarDirection, camera.position);
   }
 
   const held = (...codes) => codes.some((code) => keyboard.has(code) || [...pointers.values()].includes(code));

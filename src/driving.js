@@ -131,3 +131,15 @@ export function selectGear(speed, current) {
   while (gear > 1 && speed < SHIFT_SPEEDS[gear - 2] - 6 / 3.6) gear--;
   return gear;
 }
+
+export function fitWheelPlane(contacts, rear, front) {
+  if (contacts.length !== 4) {
+    return { height: (rear + front) / 2, pitch: -Math.atan2(front - rear, WHEELBASE), roll: 0 };
+  }
+  const mean = contacts.reduce((sum, wheel) => sum + wheel.height, 0) / 4;
+  const axles = contacts.reduce((sum, wheel) => sum + Math.sign(wheel.axle) * wheel.height, 0) / 2;
+  const sides = contacts.reduce((sum, wheel) => sum + Math.sign(wheel.side) * wheel.height, 0) / 2;
+  const width = Math.max(...contacts.map((wheel) => wheel.side)) - Math.min(...contacts.map((wheel) => wheel.side));
+  const length = Math.max(...contacts.map((wheel) => wheel.axle)) - Math.min(...contacts.map((wheel) => wheel.axle));
+  return { height: mean, pitch: -Math.atan2(axles, length), roll: Math.atan2(sides, width) };
+}

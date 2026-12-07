@@ -8,7 +8,8 @@ const STEP = 2;
 const ANCHOR_SPACING = 32;
 const STRAIGHT_START = 160;
 const BIOME_LENGTH = 3200;
-const MIX_LENGTH = 280;
+const MIX_LENGTH = 520;
+const SITE_BLEND = 24;
 const STOPOVERS = [
   ['gun-shop-schneiders-gun-shop', 6.0, 8.2, 0],
   ['modular-motel', 24.5, 11, 0],
@@ -20,6 +21,9 @@ export const BIOMES = {
   forest: { label: 'Forest', ground: [0.27, 0.38, 0.29], trees: 0.94, hills: 4 },
   meadow: { label: 'Meadow', ground: [0.49, 0.51, 0.30], trees: 0.12, hills: 2 },
   highland: { label: 'Highland', ground: [0.39, 0.42, 0.38], trees: 0.45, hills: 12 },
+  desert: { label: 'Desert', ground: [0.67, 0.48, 0.29], trees: 0, hills: 4 },
+  coast: { label: 'Coast', ground: [0.61, 0.53, 0.36], trees: 0.18, hills: 3 },
+  serpent: { label: 'Serpentine', ground: [0.43, 0.39, 0.34], trees: 0.20, hills: 7 },
 };
 
 export function seededRandom(key) {
@@ -45,6 +49,7 @@ export function createRoute(seed) {
   const firstAmplitude = seed === DEFAULT_SEED ? 0.62 : (shapes() < 0.5 ? -1 : 1) * 0.62;
   const spans = [{ start: STRAIGHT_START, length: 3400, amplitude: firstAmplitude }];
   const anchors = [{ x: 0, z: 0 }];
+  const biomeKeys = new Map();
 
   function headingAt(distance) {
     if (distance <= STRAIGHT_START) return 0;
@@ -68,7 +73,10 @@ export function createRoute(seed) {
     }
     const span = spans[lower];
     const phase = Math.PI * (distance - span.start) / span.length;
-    return span.amplitude * Math.sin(phase) ** 2;
+    const bend = span.amplitude * Math.sin(phase) ** 2;
+    const { current, previous, mix } = biomeMix(distance);
+    const serpentine = lerp(Number(previous === 'serpent'), Number(current === 'serpent'), mix);
+    return bend * (1 - serpentine * 0.55) + serpentine * 0.54 * Math.sin(distance * Math.PI / 430);
   }
 
   function sample(distance) {
@@ -111,27 +119,41 @@ export function createRoute(seed) {
 
   function biomeAtIndex(index) {
     if (index <= 0) return 'forest';
-    if (index === 1) return 'meadow';
-    const roll = seededRandom(`${seed}/biome/${index}`)();
-    return roll < 0.70 ? 'forest' : roll < 0.88 ? 'meadow' : 'highland';
+    const introduction = ['forest', 'meadow', 'desert', 'coast', 'serpent', 'highland'];
+    if (index < introduction.length) return introduction[index];
+    if (!biomeKeys.has(index)) {
+      const roll = seededRandom(seed + '/biome/' + index)();
+      biomeKeys.set(index, roll < 0.53 ? 'forest' : roll < 0.65 ? 'meadow'
+        : roll < 0.75 ? 'highland' : roll < 0.84 ? 'desert' : roll < 0.92 ? 'coast' : 'serpent');
+    }
+    return biomeKeys.get(index);
+  }
+
+  function biomeMix(distance) {
+    const index = Math.max(0, Math.floor((distance + MIX_LENGTH / 2) / BIOME_LENGTH));
+    const start = index * BIOME_LENGTH - MIX_LENGTH / 2;
+    return { current: biomeAtIndex(index), previous: biomeAtIndex(index - 1),
+      mix: smoothstep((distance - start) / MIX_LENGTH) };
   }
 
   function biomeAt(distance) {
-    const index = Math.max(0, Math.floor((distance + MIX_LENGTH / 2) / BIOME_LENGTH));
-    const current = biomeAtIndex(index);
-    const previous = biomeAtIndex(index - 1);
-    const start = index * BIOME_LENGTH - MIX_LENGTH / 2;
-    const mix = smoothstep((distance - start) / MIX_LENGTH);
+    const { current, previous, mix } = biomeMix(distance);
+    const a = BIOMES[previous];
+    const b = BIOMES[current];
     return {
       key: mix < 0.5 ? previous : current,
+      previous, current, mix,
       cover: {
         forest: lerp(Number(previous === 'forest'), Number(current === 'forest'), mix),
         meadow: lerp(Number(previous === 'meadow'), Number(current === 'meadow'), mix),
         highland: lerp(Number(previous === 'highland'), Number(current === 'highland'), mix),
+        desert: lerp(Number(previous === 'desert'), Number(current === 'desert'), mix),
+        coast: lerp(Number(previous === 'coast'), Number(current === 'coast'), mix),
+        serpent: lerp(Number(previous === 'serpent'), Number(current === 'serpent'), mix),
       },
-      ground: BIOMES[current].ground.map((channel, i) => lerp(BIOMES[previous].ground[i], channel, mix)),
-      trees: lerp(BIOMES[previous].trees, BIOMES[current].trees, mix),
-      hills: lerp(BIOMES[previous].hills, BIOMES[current].hills, mix),
+      ground: b.ground.map((channel, i) => lerp(a.ground[i], channel, mix)),
+      trees: lerp(a.trees, b.trees, mix),
+      hills: lerp(a.hills, b.hills, mix),
     };
   }
 
@@ -146,25 +168,30 @@ export function createRoute(seed) {
     if (index >= 0 && random() < 0.57) {
       const [model, width, depth, rotation] = STOPOVERS[Math.floor(random() * STOPOVERS.length)];
       const distance = start + 100 + random() * 120;
-      const side = random() < 0.5 ? -1 : 1;
+      const biome = biomeAt(distance);
+      const randomSide = random() < 0.5 ? -1 : 1;
+      const side = biome.cover.coast > 0.25 || biome.cover.serpent > 0.25 ? -1 : randomSide;
       const offset = side * (11.2 + depth / 2);
       result.push({
         model, distance, offset, rotation,
         halfLength: width / 2 + 5,
         inner: ROAD_HALF_WIDTH,
         outer: Math.abs(offset) + depth / 2 + 3,
-        height: roadsideHeight(distance, SHOULDER_EDGE, biomeAt(distance).hills),
+        height: baseTerrain(distance, side * SHOULDER_EDGE, biome),
         paved: true,
       });
     }
 
     if (index >= 0 && random() < 0.24) {
       const distance = start + 95 + random() * 130;
-      const offset = (random() < 0.5 ? -1 : 1) * (60 + random() * 40);
+      const biome = biomeAt(distance);
+      const randomSide = random() < 0.5 ? -1 : 1;
+      const side = biome.cover.coast > 0.25 || biome.cover.serpent > 0.25 ? -1 : randomSide;
+      const offset = side * (60 + random() * 40);
       result.push({
         model: 'lowpoly-water-tower', distance, offset, rotation: 0,
         halfLength: 7, inner: Math.abs(offset) - 7, outer: Math.abs(offset) + 7,
-        height: roadsideHeight(distance, offset, biomeAt(distance).hills),
+        height: baseTerrain(distance, offset, biome),
         paved: false,
       });
     }
@@ -173,16 +200,19 @@ export function createRoute(seed) {
   }
 
   function heightAt(distance, offset, biome = biomeAt(distance)) {
-    let height = roadsideHeight(distance, offset, biome.hills);
+    let height = baseTerrain(distance, offset, biome);
     const absolute = Math.abs(offset);
     for (const site of sitesAt(Math.floor(distance / CHUNK_LENGTH))) {
-      if (Math.sign(offset) !== Math.sign(site.offset)) continue;
-      const along = 1 - smoothstep((Math.abs(distance - site.distance) - site.halfLength) / 10);
-      const outer = 1 - smoothstep((absolute - site.outer) / 10);
-      const inner = site.paved
-        ? smoothstep((absolute - ROAD_HALF_WIDTH) / (SHOULDER_EDGE - ROAD_HALF_WIDTH))
-        : smoothstep((absolute - site.inner + 10) / 10);
-      height = lerp(height, site.height, along * outer * inner);
+      const along = 1 - smoothstep((Math.abs(distance - site.distance) - site.halfLength) / SITE_BLEND);
+      const sameSide = Math.sign(offset) === Math.sign(site.offset);
+      if (site.paved) {
+        const edge = sameSide ? site.outer : SHOULDER_EDGE;
+        height = lerp(height, site.height, along * (1 - smoothstep((absolute - edge) / SITE_BLEND)));
+      } else if (sameSide) {
+        const outer = 1 - smoothstep((absolute - site.outer) / SITE_BLEND);
+        const inner = smoothstep((absolute - site.inner + SITE_BLEND) / SITE_BLEND);
+        height = lerp(height, site.height, along * outer * inner);
+      }
     }
     return height;
   }
@@ -204,4 +234,26 @@ export function roadsideHeight(distance, offset, hills) {
     + Math.cos(distance * 0.009 - offset * 0.072) * 0.22;
   const crown = 0.065 * Math.max(0, 1 - (width / ROAD_HALF_WIDTH) ** 2);
   return elevation + crown - shoulder * 0.12 + rise * wave * hills;
+}
+
+export function coastEdge(coast) {
+  return 30 + (1 - coast) ** 2 * 690;
+}
+
+function baseTerrain(distance, offset, biome) {
+  let height = roadsideHeight(distance, offset, biome.hills);
+  const { coast, desert, serpent } = biome.cover;
+  const dryDunes = (2.1 + Math.sin(distance * 0.022 + offset * 0.11) * 1.9)
+    * smoothstep((Math.abs(offset) - 9) / 40);
+  height += dryDunes * desert;
+  const roadElevation = roadsideHeight(distance, 0, biome.hills);
+  height += coast * (8 + Math.sin(distance / 310) * 1.35 - roadElevation);
+  if (coast > 0 && offset > coastEdge(coast)) {
+    height = lerp(height, -11, smoothstep((offset - coastEdge(coast)) / 27));
+  }
+  const rock = 0.86 + Math.sin(distance / 130) * 0.14;
+  const cliff = offset < 0
+    ? (23 * smoothstep((-offset - 10) / 15) + 64 * smoothstep((-offset - 28) / 130)) * rock
+    : -24 * smoothstep((offset - 10) / 13) - 9 * smoothstep((offset - 30) / 75);
+  return height + serpent * (cliff + 3.8 * Math.sin(distance / 145));
 }

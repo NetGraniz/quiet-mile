@@ -1,3 +1,4 @@
+import { createSeaMaterial } from './sea.js';
 import { createLandmarkLoader } from './landmarkModels.js';
 import { MaterialPluginBase } from '@babylonjs/core/Materials/materialPluginBase.js';
 import { ImportMeshAsync } from '@babylonjs/core/Loading/sceneLoader.js';
@@ -11,7 +12,7 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js'
 import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData.js';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode.js';
-import { CHUNK_LENGTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, seededRandom } from './route.js';
+import { CHUNK_LENGTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, coastEdge, seededRandom, smoothstep } from './route.js';
 import { VERGE_LIMIT } from './driving.js';
 
 const STRIP_STEP = 4;
@@ -120,7 +121,24 @@ const PLANTS = {
   forest: { trees: [[0.17, 0.33, 0.22], [0.25, 0.40, 0.20]], bush: [0.25, 0.43, 0.22], grass: [0.31, 0.46, 0.22] },
   meadow: { trees: [[0.34, 0.49, 0.22], [0.43, 0.53, 0.25]], bush: [0.39, 0.49, 0.24], grass: [0.56, 0.55, 0.26] },
   highland: { trees: [[0.25, 0.39, 0.34], [0.32, 0.42, 0.27]], bush: [0.43, 0.41, 0.27], grass: [0.51, 0.49, 0.35] },
+  desert: { trees: [], bush: [0.38, 0.37, 0.20], grass: [0.50, 0.43, 0.24] },
+  coast: { trees: [[0.29, 0.41, 0.30], [0.33, 0.48, 0.31]], bush: [0.37, 0.46, 0.31], grass: [0.57, 0.54, 0.35] },
+  serpent: { trees: [[0.23, 0.33, 0.28], [0.34, 0.43, 0.26]], bush: [0.36, 0.39, 0.25], grass: [0.44, 0.44, 0.31] },
 };
+
+function addCactus(data, x, y, z, height, phase) {
+  const green = [0.24, 0.38, 0.25];
+  addPost(data, x, y, z, height * 0.17, height, green);
+  for (const side of [-1, 1]) {
+    const arm = height * (side < 0 ? 0.45 : 0.62);
+    const dx = Math.cos(phase) * side * height * 0.18;
+    const dz = Math.sin(phase) * side * height * 0.18;
+    addPost(data, x + dx, y + arm, z + dz, height * 0.11, height * 0.33, green);
+    for (let segment = 1; segment <= 3; segment++) {
+      addPost(data, x + dx * segment / 3, y + arm, z + dz * segment / 3, height * 0.105, height * 0.13, green);
+    }
+  }
+}
 
 function addTree(trunks, foliage, x, y, z, height, color, phase, conifer, detailed) {
   const width = height * (conifer ? 0.22 : 0.27);
@@ -230,6 +248,7 @@ export function createWorld(scene, route, seed, shadows) {
   asphalt.diffuseTexture.wrapV = Texture.WRAP_ADDRESSMODE;
   asphalt.diffuseTexture.anisotropicFilteringLevel = 8;
   asphalt.freeze();
+  const seaMaterial = createSeaMaterial(scene);
   const chunks = new Map();
   const placeLandmark = createLandmarkLoader(scene, shadows);
   const vegetationCasters = new Map();
@@ -245,6 +264,7 @@ export function createWorld(scene, route, seed, shadows) {
     const road = { ...geometry(), uvs: [] };
     const roadOffsets = [-ROAD_HALF_WIDTH, -2, 0, 2, ROAD_HALF_WIDTH];
     const lot = { ...geometry(), uvs: [] };
+    const sea = { ...geometry(), uvs: [] };
     const sectors = new Map();
     const sites = route.sitesAt(index);
     const roadside = sites.find((site) => site.paved);
@@ -272,24 +292,25 @@ export function createWorld(scene, route, seed, shadows) {
     }
     const markings = geometry();
     const random = seededRandom(`${seed}/scenery/${index}`);
-    const offsets = [-900, -680, -450, -290, -160, -90, -52, -31, -VERGE_LIMIT, -18, -14, -10, -7, -SHOULDER_EDGE,
-      -ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, 7, 10, 14, 18, VERGE_LIMIT, 31, 52, 90, 160, 290, 450, 680, 900];
+    const offsets = [-900, -680, -450, -290, -160, -90, -52, -31, -25, -VERGE_LIMIT, -18, -14, -10, -7, -SHOULDER_EDGE,
+      -ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, 7, 10, 14, 18, VERGE_LIMIT, 27, 31, 39, 45, 52, 64, 75, 90, 160, 290, 450, 680, 900];
     const rows = Array.from({ length: CHUNK_LENGTH / STRIP_STEP + 1 }, (_, row) => start + row * STRIP_STEP);
     for (const site of sites) {
       const side = Math.sign(site.offset);
-      for (const offset of [site.inner, site.outer, site.outer + 5, site.outer + 10]) offsets.push(side * offset);
-      if (!site.paved) offsets.push(side * (site.inner - 10), side * (site.inner - 5));
+      for (const offset of [site.inner, site.outer, site.outer + 8, site.outer + 16, site.outer + 24]) offsets.push(side * offset);
+      if (!site.paved) offsets.push(side * (site.inner - 24), side * (site.inner - 12));
       for (const edge of [-1, 1]) {
-        rows.push(site.distance + edge * site.halfLength, site.distance + edge * (site.halfLength + 5),
-          site.distance + edge * (site.halfLength + 10));
+        rows.push(site.distance + edge * site.halfLength, site.distance + edge * (site.halfLength + 8),
+          site.distance + edge * (site.halfLength + 16), site.distance + edge * (site.halfLength + 24));
       }
     }
     const columns = Array.from(new Set(offsets)).sort((a, b) => a - b);
     const distances = Array.from(new Set(rows)).sort((a, b) => a - b);
 
     function localPoint(data, pose, offset, y, color) {
-      return point(data, pose.x - anchor.x + Math.cos(pose.heading) * offset, y,
-        pose.z - anchor.z - Math.sin(pose.heading) * offset, color);
+      const heading = pose.heading * (1 - smoothstep((Math.abs(offset) - 190) / 220));
+      return point(data, pose.x - anchor.x + Math.cos(heading) * offset, y,
+        pose.z - anchor.z - Math.sin(heading) * offset, color);
     }
 
     function stripe(distance, length, offset, width, color) {
@@ -303,10 +324,26 @@ export function createWorld(scene, route, seed, shadows) {
         localPoint(markings, b, offset + width / 2, endHeight, color));
     }
 
+    let lastWaterRow = null;
     for (let row = 0; row < distances.length; row++) {
       const distance = distances[row];
       const pose = route.sample(distance);
       const biome = route.biomeAt(distance);
+      const shore = coastEdge(biome.cover.coast);
+      // Extend the hidden water row through transitions so the visible shoreline never ends at a chunk edge.
+      if (biome.cover.coast > 0 || lastWaterRow || route.biomeAt(distance + STRIP_STEP).cover.coast > 0) {
+        const waterRow = [0, 0.035, 0.14, 0.40, 1].map((fraction) => {
+          const span = (900 - shore) * fraction;
+          sea.uvs.push(span, distance % 100000);
+          return localPoint(sea, pose, shore + span, 0, [1, 1, 1]);
+        });
+        if (lastWaterRow) {
+          for (let column = 1; column < waterRow.length; column++) {
+            quad(sea, lastWaterRow[column - 1], lastWaterRow[column], waterRow[column - 1], waterRow[column]);
+          }
+        }
+        lastWaterRow = biome.cover.coast > 0 ? waterRow : null;
+      }
       for (let column = 0; column < columns.length; column++) {
         const offset = columns[column];
         const color = Math.abs(offset) <= SHOULDER_EDGE ? [0.38, 0.37, 0.31] : biome.ground;
@@ -361,13 +398,16 @@ export function createWorld(scene, route, seed, shadows) {
           const distance = s + random() * Math.min(5, start + CHUNK_LENGTH - s);
           const biome = route.biomeAt(distance);
           if (random() > biome.trees * (row === 11 ? 0.66 : 1)) continue;
+          const kind = random() < biome.mix ? biome.current : biome.previous;
+          if (kind === 'desert') continue;
           const offset = side * (row + (random() - 0.5) * (row === 11 ? 4 : 11));
-          if (occupied(distance, offset, 8)) continue;
+          if (occupied(distance, offset, 8) || offset > coastEdge(biome.cover.coast)) continue;
+          if (biome.cover.serpent > 0.45 && (offset > 10 || offset < -10 && offset > -28)) continue;
           const { vegetation, foliage } = sectorAt(distance, offset);
           const pose = route.sample(distance);
           const x = pose.x - anchor.x + Math.cos(pose.heading) * offset;
           const z = pose.z - anchor.z - Math.sin(pose.heading) * offset;
-          const palette = PLANTS[biome.key];
+          const palette = PLANTS[kind];
           const conifer = random() < (biome.key === 'forest' ? 0.78 : biome.key === 'highland' ? 0.65 : 0.15);
           const color = tint(palette.trees[conifer ? 0 : 1], 0.85 + random() * 0.34);
           const height = (biome.key === 'highland' ? 4 : 6) + random() * (biome.key === 'forest' ? 14 : 9);
@@ -378,22 +418,27 @@ export function createWorld(scene, route, seed, shadows) {
         const distance = Math.min(s + random() * 5, start + CHUNK_LENGTH);
         const biome = route.biomeAt(distance);
         const pose = route.sample(distance);
-        const palette = PLANTS[biome.key];
         for (let plant = 0; plant < 8; plant++) {
           const offset = side * (5.9 + random() * 23);
-          if (occupied(distance, offset, 5)) continue;
+          if (occupied(distance, offset, 5) || offset > coastEdge(biome.cover.coast)) continue;
+          if (biome.cover.serpent > 0.55 && (offset > 10 || offset < -10 && offset > -28)) continue;
+          const kind = random() < biome.mix ? biome.current : biome.previous;
+          if (kind === 'desert' && random() > 0.21) continue;
+          const palette = PLANTS[kind];
           const { vegetation, foliage } = sectorAt(distance, offset);
           const x = pose.x - anchor.x + Math.cos(pose.heading) * offset;
           const z = pose.z - anchor.z - Math.sin(pose.heading) * offset;
           const y = route.heightAt(distance, offset, biome);
           const phase = random() * 6.28;
           const form = random();
-          if (form < 0.125 && Math.abs(offset) > 10) {
+          if (kind === 'desert' && form < 0.045 && Math.abs(offset) > 9) {
+            addCactus(vegetation, x, y, z, 0.85 + random() * 1.6, phase);
+          } else if (kind !== 'desert' && form < 0.125 && Math.abs(offset) > 10) {
             const height = 1.6 + random() * (biome.key === 'forest' ? 3.7 : 2.5);
             const conifer = random() < (biome.key === 'meadow' ? 0.18 : 0.56);
             addTree(vegetation, foliage, x, y - 0.12, z, height,
               tint(palette.trees[conifer ? 0 : 1], 0.84 + random() * 0.32), phase, conifer, true);
-          } else if (form < 0.32) {
+          } else if (kind === 'desert' || form < 0.32) {
             const width = 0.38 + random() * 0.67;
             for (let lobe = 0; lobe < 3; lobe++) {
               const angle = phase + lobe * 2.4;
@@ -425,6 +470,7 @@ export function createWorld(scene, route, seed, shadows) {
     toMesh('terrain', land, root, ground, scene).receiveShadows = true;
     toMesh('asphalt road', road, root, asphalt, scene).receiveShadows = true;
     toMesh('road markings', markings, root, surface, scene).receiveShadows = true;
+    if (sea.indices.length) toMesh('sea', sea, root, seaMaterial, scene);
     if (lot.indices.length) toMesh('paved forecourt', lot, root, asphalt, scene).receiveShadows = true;
     for (const { center, vegetation, foliage } of sectors.values()) {
       for (const [name, data, material] of [
@@ -467,8 +513,13 @@ export function createWorld(scene, route, seed, shadows) {
     return new Vector3(x - origin.x, y, z - origin.z);
   }
 
-  function update(dt, distance) {
+  function update(dt, distance, daylight, sunDirection, eye) {
     wind.time += dt;
+    seaMaterial.setFloat('clock', wind.time);
+    seaMaterial.setFloat('daylight', daylight);
+    seaMaterial.setVector3('sun', sunDirection);
+    seaMaterial.setVector3('eye', eye);
+    seaMaterial.setColor3('fog', scene.fogColor);
     const cell = Math.floor(distance / 20);
     if (cell === shadowCell) return;
     shadowCell = cell;
