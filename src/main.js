@@ -181,14 +181,18 @@ function initialize() {
   });
 
   engine.runRenderLoop(() => {
-    const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
+    const dt = Math.min(engine.getDeltaTime() / 1000, 0.25);
     if (mode === 'driving') {
       const controls = {
         gas: held('KeyW', 'ArrowUp'),
         brake: held('KeyS', 'ArrowDown', 'Space'),
         steer: Number(held('KeyD', 'ArrowRight')) - Number(held('KeyA', 'ArrowLeft')),
       };
-      advanceDrive(drive, route, controls, dt);
+      // Keep steering and braking stable when rendering takes longer than one simulation step.
+      const steps = Math.max(1, Math.ceil(dt / (1 / 60)));
+      for (let step = 0; step < steps; step++) {
+        advanceDrive(drive, route, controls, dt / steps);
+      }
       renderCar(dt);
       hudElapsed += dt;
       if (hudElapsed >= 0.08) {
