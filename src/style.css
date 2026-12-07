@@ -62,12 +62,35 @@ body { margin: 0; }
 .unit { font-size: 0.28em; }
 .gear { margin-inline-start: 1em; }
 
-.error {
+.loading {
   position: absolute;
-  top: 20px;
-  left: 20px;
-  margin: 0;
-  color: #ffceaa;
+  z-index: 1;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(ellipse at 50% 38%, #393c2c, #151a16 75%);
+}
+
+.loading[hidden] { display: none; }
+
+.loading-panel {
+  width: min(100%, 320px);
+  padding: 24px;
+  border-block: 1px solid #978367;
+  text-align: center;
+}
+
+.loading-panel h1 { margin: 0 0 12px; font: 400 36px/1.1 Georgia, serif; }
+.loading-panel p { margin: 0; color: #ddc69d; }
+.loading-panel button {
+  margin-top: 16px;
+  padding: 8px 12px;
+  border: 1px solid #978367;
+  background: #272720;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 
 .touch-controls { display: none; }

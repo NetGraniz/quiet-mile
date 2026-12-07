@@ -10,13 +10,13 @@ export function createLandmarkLoader(scene, shadows) {
     if (!templates.has(key)) {
       templates.set(key, LoadAssetContainerAsync(files['./landmarks/' + key + '.glb'], scene,
         { pluginExtension: '.glb' }).catch((error) => {
-        console.warn('Could not load roadside model', key, error);
-        return null;
+        templates.delete(key);
+        throw new Error('Could not load roadside model ' + key, { cause: error });
       }));
     }
 
-    templates.get(key).then((template) => {
-      if (!template || parent.isDisposed()) return;
+    return templates.get(key).then((template) => {
+      if (parent.isDisposed()) return;
       const marker = new TransformNode(key, scene);
       const pose = route.sample(site.distance);
       marker.parent = parent;

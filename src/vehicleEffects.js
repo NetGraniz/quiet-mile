@@ -89,8 +89,7 @@ export function createVehicleEffects(scene, body) {
   smoke.start();
   smoke.emitRate = 0;
   let activated = false;
-  return (dt, braking, speed, roadPitch, throttle, daylight, ready) => {
-    if (!ready) return;
+  return (dt, braking, speed, roadPitch, throttle, daylight) => {
     if (!activated) {
       for (const lens of lenses) lens.setEnabled(true);
       activated = true;

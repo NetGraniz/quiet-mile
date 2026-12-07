@@ -255,11 +255,18 @@ export function createWorld(scene, route, seed, shadows) {
   let shadowCell = null;
   let current = null;
   let origin = { x: 0, z: 0 };
+  let prepared = null;
+  let preparationScheduled = false;
 
-  function makeChunk(index) {
+  function startChunk(index) {
+    const root = new TransformNode(`road chunk ${index}`, scene);
+    root.setEnabled(false);
+    return { index, root, steps: buildChunk(index, root), chunk: null };
+  }
+
+  function* buildChunk(index, root) {
     const start = index * CHUNK_LENGTH;
     const anchor = route.sample(start);
-    const root = new TransformNode(`road chunk ${index}`, scene);
     const land = { ...geometry(), uvs: [] };
     const road = { ...geometry(), uvs: [] };
     const roadOffsets = [-ROAD_HALF_WIDTH, -2, 0, 2, ROAD_HALF_WIDTH];
@@ -337,6 +344,7 @@ export function createWorld(scene, route, seed, shadows) {
 
     let lastWaterRow = null;
     for (let row = 0; row < distances.length; row++) {
+      if (row > 0 && row % 12 === 0) yield;
       const distance = distances[row];
       const pose = route.sample(distance);
       const biome = route.biomeAt(distance);
@@ -404,6 +412,7 @@ export function createWorld(scene, route, seed, shadows) {
     }
 
     for (let s = start; s < start + CHUNK_LENGTH; s += 5) {
+      if (s > start && (s - start) % 20 === 0) yield;
       for (const side of [-1, 1]) {
         for (const row of [11, 23, 39, 61, 90, 132, 183]) {
           const distance = s + random() * Math.min(5, start + CHUNK_LENGTH - s);
@@ -483,6 +492,7 @@ export function createWorld(scene, route, seed, shadows) {
     toMesh('road markings', markings, root, surface, scene).receiveShadows = true;
     if (sea.indices.length) toMesh('sea', sea, root, seaMaterial, scene);
     if (lot.indices.length) toMesh('paved forecourt', lot, root, asphalt, scene).receiveShadows = true;
+    yield;
     for (const { center, vegetation, foliage } of sectors.values()) {
       for (const [name, data, material] of [
         ['roadside props', vegetation, surface], ['trees and undergrowth', foliage, vegetationMaterial],
@@ -496,9 +506,45 @@ export function createWorld(scene, route, seed, shadows) {
           vegetationCasters.delete(mesh);
         });
       }
+      yield;
     }
-    for (const site of sites) placeLandmark(site, route, anchor, root);
-    return { anchor, root };
+    const landmarks = Promise.all(sites.map((site) => placeLandmark(site, route, anchor, root)));
+    landmarks.catch((error) => console.warn(error));
+    return { anchor, root, landmarks };
+  }
+
+  function advanceChunk(work) {
+    const step = work.steps.next();
+    if (step.done) work.chunk = step.value;
+  }
+
+  function takeChunk(index) {
+    const work = prepared?.index === index ? prepared : startChunk(index);
+    if (work === prepared) prepared = null;
+    while (!work.chunk) advanceChunk(work);
+    return work.chunk;
+  }
+
+  function prepare(distance, speed) {
+    const index = Math.floor(distance / CHUNK_LENGTH);
+    const key = speed < -0.5 ? index - 3 : index + 4;
+    if (prepared?.index !== key) {
+      prepared?.root.dispose();
+      prepared = startChunk(key);
+    }
+    if (preparationScheduled || prepared.chunk) return;
+    preparationScheduled = true;
+    const work = prepared;
+    const run = (deadline) => {
+      preparationScheduled = false;
+      if (prepared !== work) return;
+      const stop = performance.now() + 3;
+      do {
+        advanceChunk(work);
+      } while (!work.chunk && deadline?.timeRemaining() > 1 && performance.now() < stop);
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 80 });
+    else setTimeout(run, 0);
   }
 
   function stream(distance) {
@@ -513,11 +559,17 @@ export function createWorld(scene, route, seed, shadows) {
       }
     }
     for (let key = index - 2; key <= index + 3; key++) {
-      if (!chunks.has(key)) chunks.set(key, makeChunk(key));
+      if (!chunks.has(key)) chunks.set(key, takeChunk(key));
       const { anchor, root } = chunks.get(key);
       root.position.set(anchor.x - origin.x, 0, anchor.z - origin.z);
+      root.setEnabled(true);
     }
     shadowCell = null;
+  }
+
+  function preload(distance) {
+    stream(distance);
+    return Promise.all(Array.from(chunks.values(), (chunk) => chunk.landmarks));
   }
 
   function position(x, y, z) {
@@ -544,7 +596,7 @@ export function createWorld(scene, route, seed, shadows) {
     }
   }
 
-  return { stream, position, update };
+  return { stream, preload, prepare, position, update };
 }
 
 export function createCar(scene, shadows) {
@@ -555,16 +607,20 @@ export function createCar(scene, shadows) {
   const wheels = [];
 
   const ready = ImportMeshAsync(impalaUrl, scene, { pluginExtension: '.glb' }).then(({ meshes, transformNodes }) => {
-    meshes[0].parent = car;
+    const root = meshes[0];
+    const pivots = transformNodes.filter((node) => /^(Steer|Rear)_[LR]$/.test(node.name));
+    const wheelNames = new Set(pivots.map((node) => node.name));
+    if (!root || !meshes.some((mesh) => mesh.getTotalVertices() > 0) || pivots.length !== 4 || wheelNames.size !== 4) {
+      throw new Error('The Impala model is missing geometry or wheel pivots.');
+    }
+    root.parent = car;
     for (const mesh of meshes) {
       mesh.isPickable = false;
       if (mesh.getTotalVertices() === 0) continue;
       mesh.receiveShadows = true;
       shadows.addShadowCaster(mesh, false);
     }
-    const pivots = transformNodes.filter((node) => /^(Steer|Rear)_[LR]$/.test(node.name));
     const sprung = new TransformNode('Impala sprung body', scene);
-    const root = meshes[0];
     const bodyParts = root.getChildren().filter((node) => !pivots.includes(node));
     sprung.parent = root;
     for (const part of bodyParts) part.parent = sprung;

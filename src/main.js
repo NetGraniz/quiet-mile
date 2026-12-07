@@ -16,9 +16,10 @@ import { createCar, createWorld } from './world.js';
 import { setupRadio } from './radio.js';
 import './style.css';
 
-setupRadio();
-
 const canvas = document.getElementById('road-view');
+const loading = document.getElementById('loading');
+const loadingStatus = document.getElementById('loading-status');
+const retry = document.getElementById('loading-retry');
 const speed = document.getElementById('speed');
 const gearReading = document.getElementById('gear');
 const autopilotButton = document.getElementById('autopilot');
@@ -28,16 +29,26 @@ const pointers = new Map();
 const drivingKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown',
   'ArrowLeft', 'ArrowRight', 'Space']);
 
-try {
-  initialize();
-} catch (error) {
+retry.addEventListener('click', () => location.reload());
+initialize().catch((error) => {
   console.error(error);
-  const message = document.getElementById('error');
-  message.textContent = 'The 3D scene could not start. Check that your browser supports WebGL and reload.';
+  loadingStatus.hidden = true;
+  const message = document.getElementById('loading-error');
+  message.textContent = 'The game could not finish loading. Reload to try again.';
   message.hidden = false;
-}
+  retry.hidden = false;
+});
 
-function initialize() {
+async function initialize() {
+  loadingStatus.textContent = 'Loading the car and starting area…';
+  // Allow a paint before geometry generation, even if animation frames are suspended in this tab.
+  await new Promise((resolve) => {
+    const fallback = setTimeout(resolve, 150);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      clearTimeout(fallback);
+      resolve();
+    }));
+  });
   const engine = new Engine(canvas, true, { alpha: true, stencil: false, premultipliedAlpha: false });
   const resize = () => {
     engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 1.5));
@@ -126,16 +137,6 @@ function initialize() {
   post.bloomScale = 0.5;
 
   const { car, wheels, bodyMotion, tiltBody, ready } = createCar(scene, shadows);
-  const updateVehicleEffects = createVehicleEffects(scene, bodyMotion);
-  let modelReady = false;
-  ready.then(() => {
-    modelReady = true;
-  }).catch((error) => {
-    console.error(error);
-    const message = document.getElementById('error');
-    message.textContent = 'The Impala could not load. Reload to try again.';
-    message.hidden = false;
-  });
   const route = createRoute(seed);
   const world = createWorld(scene, route, seed, shadows);
   let drive = createDrive(route);
@@ -163,6 +164,31 @@ function initialize() {
     autopilotButton.setAttribute('aria-pressed', String(enabled));
     autopilotButton.textContent = enabled ? 'Autopilot on · P' : 'Autopilot · P';
   }
+
+  let loadingTimeout;
+  const prepareFirstFrame = async () => {
+    await Promise.all([ready, Promise.resolve().then(() => world.preload(drive.distance))]);
+    loadingStatus.textContent = 'Preparing the first frame…';
+    renderCar(0);
+    await scene.whenReadyAsync(true);
+    scene.render();
+  };
+
+  const updateVehicleEffects = createVehicleEffects(scene, bodyMotion);
+  try {
+    await Promise.race([prepareFirstFrame(), new Promise((_, reject) => {
+      loadingTimeout = setTimeout(() => reject(new Error('The scene did not become ready in time.')), 90_000);
+    })]);
+  } catch (error) {
+    observer.disconnect();
+    engine.dispose();
+    throw error;
+  } finally {
+    clearTimeout(loadingTimeout);
+  }
+  setupRadio();
+  document.getElementById('game').inert = false;
+  loading.hidden = true;
 
   autopilotButton.addEventListener('click', () => setAutopilot(!autopilot));
   canvas.addEventListener('pointerdown', (event) => {
@@ -227,7 +253,7 @@ function initialize() {
     const roll = bodyRoll + terrainRoll;
     tiltBody(pitch, roll);
     Matrix.RotationYawPitchRollToRef(drive.yaw, pitch, roll, suspensionBasis);
-    updateVehicleEffects(dt, braking, drive.speed, terrainPitch, throttle, daylight, modelReady);
+    updateVehicleEffects(dt, braking, drive.speed, terrainPitch, throttle, daylight);
     sun.position.copyFrom(car.position).addInPlaceFromFloats(-sun.direction.x * 148,
       -sun.direction.y * 148, -sun.direction.z * 148);
     const up = suspensionBasis.m;
@@ -315,7 +341,6 @@ function initialize() {
     }
   }
 
-  renderCar(0);
   engine.runRenderLoop(() => {
     const dt = Math.min(engine.getDeltaTime() / 1000, 0.25);
     const controls = {
@@ -336,5 +361,6 @@ function initialize() {
     const reading = (drive.speed < 0 ? 'R ' : '') + String(Math.round(Math.abs(drive.speed) * 3.6)).padStart(3, '0');
     if (speed.textContent !== reading) speed.textContent = reading;
     scene.render();
+    world.prepare(drive.distance, drive.speed);
   });
 }

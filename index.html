@@ -10,35 +10,44 @@
   </head>
   <body>
     <main class="view" aria-label="Driving view">
-      <div class="sky" aria-hidden="true"></div>
-      <canvas id="road-view" aria-label="3D view of the road and car"></canvas>
-      <div class="speedometer" aria-label="Speed in kilometers per hour">
-        <span id="speed">000</span> <span class="unit">KM/H</span>
-        <span class="unit gear">GEAR <span id="gear">1</span></span>
-      </div>
-      <button id="autopilot" type="button" aria-pressed="false">Autopilot · P</button>
-      <p id="error" class="error" role="alert" hidden></p>
-      <section class="radio" aria-label="Car radio">
-        <div class="radio-track" aria-live="polite"><span>No tracks</span></div>
-        <div class="radio-controls">
-          <button type="button" data-radio="previous" aria-label="Previous track">‹</button>
-          <button type="button" data-radio="play" aria-label="Play">▶</button>
-          <button type="button" data-radio="next" aria-label="Next track">›</button>
-          <label class="radio-volume">VOL <input type="range" min="0" max="1" step="0.01" value="0.65" aria-label="Volume"></label>
+      <div id="game" inert>
+        <div class="sky" aria-hidden="true"></div>
+        <canvas id="road-view" aria-label="3D view of the road and car"></canvas>
+        <div class="speedometer" aria-label="Speed in kilometers per hour">
+          <span id="speed">000</span> <span class="unit">KM/H</span>
+          <span class="unit gear">GEAR <span id="gear">1</span></span>
         </div>
-        <audio preload="none"></audio>
+        <button id="autopilot" type="button" aria-pressed="false">Autopilot · P</button>
+        <section class="radio" aria-label="Car radio">
+          <div class="radio-track" aria-live="polite"><span>No tracks</span></div>
+          <div class="radio-controls">
+            <button type="button" data-radio="previous" aria-label="Previous track">‹</button>
+            <button type="button" data-radio="play" aria-label="Play">▶</button>
+            <button type="button" data-radio="next" aria-label="Next track">›</button>
+            <label class="radio-volume">VOL <input type="range" min="0" max="1" step="0.01" value="0.65" aria-label="Volume"></label>
+          </div>
+          <audio preload="none"></audio>
+        </section>
+        <div class="touch-controls">
+          <div>
+            <button type="button" data-key="ArrowLeft" aria-label="Steer left">←</button>
+            <button type="button" data-key="ArrowRight" aria-label="Steer right">→</button>
+          </div>
+          <div>
+            <button type="button" data-key="Space">Brake</button>
+            <button type="button" data-key="ArrowDown">Reverse</button>
+            <button type="button" data-key="ArrowUp">Gas</button>
+          </div>
+        </div>
+      </div>
+      <section class="loading" id="loading" aria-label="Game loading">
+        <div class="loading-panel">
+          <h1>Quiet Mile</h1>
+          <p id="loading-status" role="status">Loading the game…</p>
+          <p id="loading-error" role="alert" hidden></p>
+          <button id="loading-retry" type="button" hidden>Reload game</button>
+        </div>
       </section>
-      <div class="touch-controls">
-        <div>
-          <button type="button" data-key="ArrowLeft" aria-label="Steer left">←</button>
-          <button type="button" data-key="ArrowRight" aria-label="Steer right">→</button>
-        </div>
-        <div>
-          <button type="button" data-key="Space">Brake</button>
-          <button type="button" data-key="ArrowDown">Reverse</button>
-          <button type="button" data-key="ArrowUp">Gas</button>
-        </div>
-      </div>
     </main>
     <script type="module" src="/src/main.js"></script>
   </body>
