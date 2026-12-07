@@ -115,9 +115,10 @@ body { margin: 0; }
   border: 1px solid #4a4833;
   background: #1e2217;
   color: #eec67d;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.radio-track span { display: inline-block; }
 
 .radio-controls {
   display: flex;

@@ -8,6 +8,21 @@ export function setupRadio() {
   const panel = document.querySelector('.radio');
   const audio = panel.querySelector('audio');
   const display = panel.querySelector('.radio-track');
+  const label = display.querySelector('span');
+  let marquee;
+  function updateMarquee() {
+    marquee?.cancel();
+    const overflow = label.scrollWidth - display.clientWidth + 16;
+    if (overflow <= 1 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    marquee = label.animate([
+      { transform: 'translateX(0)', offset: 0 },
+      { transform: 'translateX(0)', offset: 0.13 },
+      { transform: 'translateX(-' + overflow + 'px)', offset: 0.47 },
+      { transform: 'translateX(-' + overflow + 'px)', offset: 0.60 },
+      { transform: 'translateX(0)', offset: 1 },
+    ], { duration: Math.max(6500, overflow * 85), iterations: Infinity });
+  }
+  new ResizeObserver(updateMarquee).observe(display);
   const play = panel.querySelector('[data-radio="play"]');
   const previous = panel.querySelector('[data-radio="previous"]');
   const next = panel.querySelector('[data-radio="next"]');
@@ -29,7 +44,8 @@ export function setupRadio() {
       if (error.name === 'AbortError') return;
       playing = false;
       updatePlayButton();
-      display.textContent = 'Cannot play track';
+      label.textContent = 'Cannot play track';
+      updateMarquee();
     });
   }
 
@@ -38,8 +54,9 @@ export function setupRadio() {
     const [path, url] = tracks[index];
     audio.src = url;
     const name = path.split('/').at(-1).replace(/\.[^.]+$/, '');
-    display.textContent = name;
+    label.textContent = name;
     display.title = name;
+    updateMarquee();
     if (playing) playTrack();
   }
 

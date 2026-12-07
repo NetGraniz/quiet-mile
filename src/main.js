@@ -150,8 +150,8 @@ function initialize() {
   });
 
   function renderCar(dt, braking = false, throttle = false) {
-    const originShift = world.stream(drive.distance);
-    world.update(dt);
+    world.stream(drive.distance);
+    world.update(dt, drive.distance);
     updateSky(dt);
 
     const { x, z } = vehiclePosition(drive);
@@ -177,8 +177,9 @@ function initialize() {
     const shiftProgress = Math.min(1, shiftTime / 0.48);
     const shiftKick = shiftDirection * 0.012 * Math.sin(Math.PI * shiftProgress) ** 2;
     car.rotation.y = drive.yaw;
-    tiltBody(bodyPitch - Math.atan2(front - rear, WHEELBASE) + shiftKick, bodyRoll);
-    updateVehicleEffects?.(dt, braking, drive.speed, drive.yaw, originShift, throttle);
+    const roadPitch = -Math.atan2(front - rear, WHEELBASE);
+    tiltBody(bodyPitch + roadPitch + shiftKick, bodyRoll);
+    updateVehicleEffects?.(dt, braking, drive.speed, roadPitch, throttle);
     sun.position.copyFrom(car.position).addInPlaceFromFloats(-sun.direction.x * 74,
       -sun.direction.y * 74, -sun.direction.z * 74);
     const cosine = Math.cos(drive.yaw);

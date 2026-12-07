@@ -133,3 +133,26 @@ test('automatic gearbox selects all six gears, downshifts with hysteresis and re
   assert.equal(selectGear(-1, 1), 0);
   assert.equal(selectGear(0, 0), 1);
 });
+
+test('roadside sites are repeatable, grade their building footprints and preserve the road', () => {
+  const route = createRoute(DEFAULT_SEED);
+  const replay = createRoute(DEFAULT_SEED);
+  const models = new Set();
+  for (let index = 0; index < 96; index++) {
+    const sites = route.sitesAt(index);
+    assert.deepEqual(sites, replay.sitesAt(index));
+    for (const site of sites) {
+      models.add(site.model);
+      assert.ok(site.distance - site.halfLength - 10 > index * CHUNK_LENGTH);
+      assert.ok(site.distance + site.halfLength + 10 < (index + 1) * CHUNK_LENGTH);
+      const side = Math.sign(site.offset);
+      const inner = site.paved ? 6 : site.inner;
+      for (const offset of [inner, Math.abs(site.offset), site.outer]) {
+        assert.ok(Math.abs(route.heightAt(site.distance, side * offset) - site.height) < 1e-8);
+      }
+      if (site.paved) assert.equal(site.inner, ROAD_HALF_WIDTH);
+      else assert.ok(site.inner > 50);
+    }
+  }
+  assert.equal(models.size, 5);
+});

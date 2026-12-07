@@ -1,3 +1,4 @@
+import { createLandmarkLoader } from './landmarkModels.js';
 import { MaterialPluginBase } from '@babylonjs/core/Materials/materialPluginBase.js';
 import { ImportMeshAsync } from '@babylonjs/core/Loading/sceneLoader.js';
 import '@babylonjs/loaders/glTF/index.js';
@@ -10,7 +11,7 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js'
 import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData.js';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode.js';
-import { CHUNK_LENGTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, roadsideHeight, seededRandom } from './route.js';
+import { CHUNK_LENGTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, seededRandom } from './route.js';
 import { VERGE_LIMIT } from './driving.js';
 
 const STRIP_STEP = 4;
@@ -230,6 +231,9 @@ export function createWorld(scene, route, seed, shadows) {
   asphalt.diffuseTexture.anisotropicFilteringLevel = 8;
   asphalt.freeze();
   const chunks = new Map();
+  const placeLandmark = createLandmarkLoader(scene, shadows);
+  const vegetationCasters = new Map();
+  let shadowCell = null;
   let current = null;
   let origin = { x: 0, z: 0 };
 
@@ -240,12 +244,48 @@ export function createWorld(scene, route, seed, shadows) {
     const land = { ...geometry(), uvs: [] };
     const road = { ...geometry(), uvs: [] };
     const roadOffsets = [-ROAD_HALF_WIDTH, -2, 0, 2, ROAD_HALF_WIDTH];
-    const vegetation = geometry();
-    const foliage = { ...geometry(), wind: [] };
+    const lot = { ...geometry(), uvs: [] };
+    const sectors = new Map();
+    const sites = route.sitesAt(index);
+    const roadside = sites.find((site) => site.paved);
+    function sectorAt(distance, offset) {
+      const row = Math.floor((distance - start) / 80);
+      const key = row + '/' + Math.sign(offset);
+      if (!sectors.has(key)) sectors.set(key, {
+        center: start + (row + 0.5) * 80,
+        vegetation: geometry(),
+        foliage: { ...geometry(), wind: [] },
+      });
+      return sectors.get(key);
+    }
+
+    function occupied(distance, offset, margin) {
+      return sites.some((site) => Math.sign(offset) === Math.sign(site.offset)
+        && Math.abs(distance - site.distance) < site.halfLength + margin
+        && Math.abs(offset) >= site.inner - margin && Math.abs(offset) <= site.outer + margin);
+    }
+
+    function paved(distance, offset) {
+      return roadside && Math.sign(offset) === Math.sign(roadside.offset)
+        && Math.abs(distance - roadside.distance) <= roadside.halfLength
+        && Math.abs(offset) >= roadside.inner && Math.abs(offset) <= roadside.outer;
+    }
     const markings = geometry();
     const random = seededRandom(`${seed}/scenery/${index}`);
     const offsets = [-900, -680, -450, -290, -160, -90, -52, -31, -VERGE_LIMIT, -18, -14, -10, -7, -SHOULDER_EDGE,
       -ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, 7, 10, 14, 18, VERGE_LIMIT, 31, 52, 90, 160, 290, 450, 680, 900];
+    const rows = Array.from({ length: CHUNK_LENGTH / STRIP_STEP + 1 }, (_, row) => start + row * STRIP_STEP);
+    for (const site of sites) {
+      const side = Math.sign(site.offset);
+      for (const offset of [site.inner, site.outer, site.outer + 5, site.outer + 10]) offsets.push(side * offset);
+      if (!site.paved) offsets.push(side * (site.inner - 10), side * (site.inner - 5));
+      for (const edge of [-1, 1]) {
+        rows.push(site.distance + edge * site.halfLength, site.distance + edge * (site.halfLength + 5),
+          site.distance + edge * (site.halfLength + 10));
+      }
+    }
+    const columns = Array.from(new Set(offsets)).sort((a, b) => a - b);
+    const distances = Array.from(new Set(rows)).sort((a, b) => a - b);
 
     function localPoint(data, pose, offset, y, color) {
       return point(data, pose.x - anchor.x + Math.cos(pose.heading) * offset, y,
@@ -263,31 +303,42 @@ export function createWorld(scene, route, seed, shadows) {
         localPoint(markings, b, offset + width / 2, endHeight, color));
     }
 
-    for (let row = 0; row <= CHUNK_LENGTH / STRIP_STEP; row++) {
-      const distance = start + row * STRIP_STEP;
+    for (let row = 0; row < distances.length; row++) {
+      const distance = distances[row];
       const pose = route.sample(distance);
       const biome = route.biomeAt(distance);
-      for (let column = 0; column < offsets.length; column++) {
-        const offset = offsets[column];
+      for (let column = 0; column < columns.length; column++) {
+        const offset = columns[column];
         const color = Math.abs(offset) <= SHOULDER_EDGE ? [0.38, 0.37, 0.31] : biome.ground;
         const moss = Math.sin(distance * 0.24 + offset * 0.56) * Math.cos(offset * 0.82);
         const grass = Math.sin(distance * 0.21 + offset * 0.33) * Math.cos(distance * 0.096);
         const stone = Math.abs(Math.sin(distance * 0.16 + offset * 0.71)) * 2 - 1;
         const factor = 1.05 + (moss * biome.cover.forest + grass * biome.cover.meadow
           + stone * biome.cover.highland) * 0.16;
-        const y = roadsideHeight(distance, offset, biome.hills);
+        const y = route.heightAt(distance, offset, biome);
         const vertex = localPoint(land, pose, offset, y, tint(color, factor));
         land.uvs.push(offset / 5, (distance - start) / 5);
         if (row > 0 && column > 0 && offset !== ROAD_HALF_WIDTH) {
-          const prior = vertex - offsets.length;
-          quad(land, prior - 1, prior, vertex - 1, vertex);
+          const prior = vertex - columns.length;
+          const midDistance = (distances[row - 1] + distance) / 2;
+          const midOffset = (columns[column - 1] + offset) / 2;
+          if (paved(midDistance, midOffset)) {
+            const corners = [prior - 1, prior, vertex - 1, vertex].map((source) => {
+              const base = source * 3;
+              lot.uvs.push(land.uvs[source * 2] * 2.5, land.uvs[source * 2 + 1] * 2.5);
+              return point(lot, land.positions[base], land.positions[base + 1], land.positions[base + 2], [0.96, 0.96, 0.96]);
+            });
+            quad(lot, ...corners);
+          } else {
+            quad(land, prior - 1, prior, vertex - 1, vertex);
+          }
         }
       }
       for (let column = 0; column < roadOffsets.length; column++) {
         const offset = roadOffsets[column];
         const laneWear = Math.exp(-((Math.abs(offset) - 2) ** 2));
         const shade = 0.91 + laneWear * 0.11 + Math.sin(distance * 0.21) * 0.045;
-        const y = roadsideHeight(distance, offset, biome.hills);
+        const y = route.heightAt(distance, offset, biome);
         const vertex = localPoint(road, pose, offset, y, [shade, shade, shade]);
         road.uvs.push(offset / 2, (distance - start) / 2);
         if (row > 0 && column > 0) {
@@ -295,10 +346,10 @@ export function createWorld(scene, route, seed, shadows) {
           quad(road, prior - 1, prior, vertex - 1, vertex);
         }
       }
-      if (row < CHUNK_LENGTH / STRIP_STEP) {
-        stripe(distance, STRIP_STEP, -3.76, 0.13, PAINT);
-        stripe(distance, STRIP_STEP, 3.76, 0.13, PAINT);
-      }
+    }
+    for (let distance = start; distance < start + CHUNK_LENGTH; distance += STRIP_STEP) {
+      stripe(distance, STRIP_STEP, -3.76, 0.13, PAINT);
+      stripe(distance, STRIP_STEP, 3.76, 0.13, PAINT);
     }
     for (let distance = start; distance < start + CHUNK_LENGTH; distance += 16) {
       stripe(distance, 5, 0, 0.14, CENTER_PAINT);
@@ -311,6 +362,8 @@ export function createWorld(scene, route, seed, shadows) {
           const biome = route.biomeAt(distance);
           if (random() > biome.trees * (row === 11 ? 0.66 : 1)) continue;
           const offset = side * (row + (random() - 0.5) * (row === 11 ? 4 : 11));
+          if (occupied(distance, offset, 8)) continue;
+          const { vegetation, foliage } = sectorAt(distance, offset);
           const pose = route.sample(distance);
           const x = pose.x - anchor.x + Math.cos(pose.heading) * offset;
           const z = pose.z - anchor.z - Math.sin(pose.heading) * offset;
@@ -318,7 +371,7 @@ export function createWorld(scene, route, seed, shadows) {
           const conifer = random() < (biome.key === 'forest' ? 0.78 : biome.key === 'highland' ? 0.65 : 0.15);
           const color = tint(palette.trees[conifer ? 0 : 1], 0.85 + random() * 0.34);
           const height = (biome.key === 'highland' ? 4 : 6) + random() * (biome.key === 'forest' ? 14 : 9);
-          addTree(vegetation, foliage, x, roadsideHeight(distance, offset, biome.hills) - 0.25, z,
+          addTree(vegetation, foliage, x, route.heightAt(distance, offset, biome) - 0.25, z,
             height, color, random() * 6.28, conifer, row <= 61);
         }
 
@@ -328,9 +381,11 @@ export function createWorld(scene, route, seed, shadows) {
         const palette = PLANTS[biome.key];
         for (let plant = 0; plant < 8; plant++) {
           const offset = side * (5.9 + random() * 23);
+          if (occupied(distance, offset, 5)) continue;
+          const { vegetation, foliage } = sectorAt(distance, offset);
           const x = pose.x - anchor.x + Math.cos(pose.heading) * offset;
           const z = pose.z - anchor.z - Math.sin(pose.heading) * offset;
-          const y = roadsideHeight(distance, offset, biome.hills);
+          const y = route.heightAt(distance, offset, biome);
           const phase = random() * 6.28;
           const form = random();
           if (form < 0.125 && Math.abs(offset) > 10) {
@@ -357,6 +412,8 @@ export function createWorld(scene, route, seed, shadows) {
     for (let distance = start; distance < start + CHUNK_LENGTH; distance += 40) {
       const pose = route.sample(distance);
       for (const offset of [-5.2, 5.2]) {
+        if (paved(distance, offset)) continue;
+        const { vegetation } = sectorAt(distance, offset);
         const x = pose.x - anchor.x + Math.cos(pose.heading) * offset;
         const z = pose.z - anchor.z - Math.sin(pose.heading) * offset;
         const height = route.heightAt(distance, offset);
@@ -368,20 +425,28 @@ export function createWorld(scene, route, seed, shadows) {
     toMesh('terrain', land, root, ground, scene).receiveShadows = true;
     toMesh('asphalt road', road, root, asphalt, scene).receiveShadows = true;
     toMesh('road markings', markings, root, surface, scene).receiveShadows = true;
-    const props = toMesh('roadside scenery', vegetation, root, surface, scene);
-    const plants = toMesh('trees and undergrowth', foliage, root, vegetationMaterial, scene);
-    for (const mesh of [props, plants]) {
-      mesh.receiveShadows = true;
-      shadows.addShadowCaster(mesh, false);
-      mesh.onDisposeObservable.addOnce(() => shadows.removeShadowCaster(mesh, false));
+    if (lot.indices.length) toMesh('paved forecourt', lot, root, asphalt, scene).receiveShadows = true;
+    for (const { center, vegetation, foliage } of sectors.values()) {
+      for (const [name, data, material] of [
+        ['roadside props', vegetation, surface], ['trees and undergrowth', foliage, vegetationMaterial],
+      ]) {
+        if (!data.indices.length) continue;
+        const mesh = toMesh(name, data, root, material, scene);
+        mesh.receiveShadows = true;
+        vegetationCasters.set(mesh, { center, active: false });
+        mesh.onDisposeObservable.addOnce(() => {
+          shadows.removeShadowCaster(mesh, false);
+          vegetationCasters.delete(mesh);
+        });
+      }
     }
+    for (const site of sites) placeLandmark(site, route, anchor, root);
     return { anchor, root };
   }
 
   function stream(distance) {
     const index = Math.floor(distance / CHUNK_LENGTH);
     if (index === current) return null;
-    const previousOrigin = origin;
     current = index;
     origin = route.sample(index * CHUNK_LENGTH);
     for (const [key, chunk] of chunks) {
@@ -395,15 +460,26 @@ export function createWorld(scene, route, seed, shadows) {
       const { anchor, root } = chunks.get(key);
       root.position.set(anchor.x - origin.x, 0, anchor.z - origin.z);
     }
-    return new Vector3(previousOrigin.x - origin.x, 0, previousOrigin.z - origin.z);
+    shadowCell = null;
   }
 
   function position(x, y, z) {
     return new Vector3(x - origin.x, y, z - origin.z);
   }
 
-  function update(dt) {
+  function update(dt, distance) {
     wind.time += dt;
+    const cell = Math.floor(distance / 20);
+    if (cell === shadowCell) return;
+    shadowCell = cell;
+    // Render the full scene, but skip shadow casters too far to reach the local shadow map.
+    for (const [mesh, state] of vegetationCasters) {
+      const active = Math.abs(state.center - cell * 20) < 250;
+      if (active === state.active) continue;
+      state.active = active;
+      if (active) shadows.addShadowCaster(mesh, false);
+      else shadows.removeShadowCaster(mesh, false);
+    }
   }
 
   return { stream, position, update };

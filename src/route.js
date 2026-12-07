@@ -9,6 +9,12 @@ const ANCHOR_SPACING = 32;
 const STRAIGHT_START = 160;
 const BIOME_LENGTH = 3200;
 const MIX_LENGTH = 280;
+const STOPOVERS = [
+  ['gun-shop-schneiders-gun-shop', 6.0, 8.2, 0],
+  ['modular-motel', 24.5, 11, 0],
+  ['old-gas-station', 13.2, 14.9, 0],
+  ['vintage-gas-station', 16.4, 13.6, 0],
+];
 
 export const BIOMES = {
   forest: { label: 'Forest', ground: [0.27, 0.38, 0.29], trees: 0.94, hills: 4 },
@@ -129,11 +135,59 @@ export function createRoute(seed) {
     };
   }
 
-  function heightAt(distance, offset) {
-    return roadsideHeight(distance, offset, biomeAt(distance).hills);
+  const sites = new Map();
+
+  function sitesAt(index) {
+    if (sites.has(index)) return sites.get(index);
+    const random = seededRandom(seed + '/landmarks/' + index);
+    const result = [];
+    const start = index * CHUNK_LENGTH;
+    // Keep every grading envelope inside its owning chunk.
+    if (index >= 0 && random() < 0.57) {
+      const [model, width, depth, rotation] = STOPOVERS[Math.floor(random() * STOPOVERS.length)];
+      const distance = start + 100 + random() * 120;
+      const side = random() < 0.5 ? -1 : 1;
+      const offset = side * (11.2 + depth / 2);
+      result.push({
+        model, distance, offset, rotation,
+        halfLength: width / 2 + 5,
+        inner: ROAD_HALF_WIDTH,
+        outer: Math.abs(offset) + depth / 2 + 3,
+        height: roadsideHeight(distance, SHOULDER_EDGE, biomeAt(distance).hills),
+        paved: true,
+      });
+    }
+
+    if (index >= 0 && random() < 0.24) {
+      const distance = start + 95 + random() * 130;
+      const offset = (random() < 0.5 ? -1 : 1) * (60 + random() * 40);
+      result.push({
+        model: 'lowpoly-water-tower', distance, offset, rotation: 0,
+        halfLength: 7, inner: Math.abs(offset) - 7, outer: Math.abs(offset) + 7,
+        height: roadsideHeight(distance, offset, biomeAt(distance).hills),
+        paved: false,
+      });
+    }
+    sites.set(index, result);
+    return result;
   }
 
-  return { sample, locate, biomeAt, headingAt, heightAt };
+  function heightAt(distance, offset, biome = biomeAt(distance)) {
+    let height = roadsideHeight(distance, offset, biome.hills);
+    const absolute = Math.abs(offset);
+    for (const site of sitesAt(Math.floor(distance / CHUNK_LENGTH))) {
+      if (Math.sign(offset) !== Math.sign(site.offset)) continue;
+      const along = 1 - smoothstep((Math.abs(distance - site.distance) - site.halfLength) / 10);
+      const outer = 1 - smoothstep((absolute - site.outer) / 10);
+      const inner = site.paved
+        ? smoothstep((absolute - ROAD_HALF_WIDTH) / (SHOULDER_EDGE - ROAD_HALF_WIDTH))
+        : smoothstep((absolute - site.inner + 10) / 10);
+      height = lerp(height, site.height, along * outer * inner);
+    }
+    return height;
+  }
+
+  return { sample, locate, biomeAt, headingAt, heightAt, sitesAt };
 }
 
 export function lerp(a, b, amount) {
