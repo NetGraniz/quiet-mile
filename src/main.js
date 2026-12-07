@@ -305,9 +305,9 @@ async function initialize() {
     const vibration = reducedMotion.matches ? 0 : smoothstep((cameraSpeed - 0.06) / 0.94);
     const wind = reducedMotion.matches ? 0 : smoothstep((cameraSpeed - 0.25) / 0.75);
     // Keep subtle road vibration distinct from slower wind buffeting.
-    const sideShake = 0.35 * vibration * (0.026 * Math.sin(elapsed * 30) + 0.012 * Math.sin(elapsed * 41));
-    const riseShake = 0.35 * vibration * (0.036 * Math.sin(elapsed * 24) + 0.014 * Math.sin(elapsed * 37));
-    const gust = 0.5 * wind * (0.056 * Math.sin(elapsed * 2.2) + 0.024 * Math.sin(elapsed * 3.7));
+    const sideShake = 0.08 * vibration * (0.026 * Math.sin(elapsed * 30) + 0.012 * Math.sin(elapsed * 41));
+    const riseShake = 0.08 * vibration * (0.036 * Math.sin(elapsed * 24) + 0.014 * Math.sin(elapsed * 37));
+    const gust = 0.1 * wind * (0.056 * Math.sin(elapsed * 2.2) + 0.024 * Math.sin(elapsed * 3.7));
     camera.fov = baseFov + wind * 0.036;
     const orbitResponse = dt > 0 ? 1 - Math.exp(-19 * dt) : 1;
     cameraYaw += (orbitYaw - cameraYaw) * orbitResponse;
