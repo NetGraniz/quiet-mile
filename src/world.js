@@ -1,3 +1,6 @@
+import { ImportMeshAsync } from '@babylonjs/core/Loading/sceneLoader.js';
+import '@babylonjs/loaders/glTF/index.js';
+import impalaUrl from './chevrolet-impala-1967.glb?url';
 import { Color3 } from '@babylonjs/core/Maths/math.color.js';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js';
@@ -205,7 +208,9 @@ export function createWorld(scene, route, seed) {
 }
 
 export function createCar(scene) {
-  const car = new TransformNode('test car', scene);
+  const car = new TransformNode('player car', scene);
+  const fallback = new TransformNode('fallback body', scene);
+  fallback.parent = car;
   const frontWheels = [];
   function material(name, rgb, emissive = false) {
     const result = new StandardMaterial(name, scene);
@@ -227,7 +232,7 @@ export function createCar(scene) {
   function block(name, width, height, depth, x, y, z, finish) {
     const mesh = CreateBox(name, { width, height, depth }, scene);
     mesh.position.set(x, y, z);
-    mesh.parent = car;
+    mesh.parent = fallback;
     mesh.material = finish;
     mesh.isPickable = false;
     return mesh;
@@ -249,6 +254,15 @@ export function createCar(scene) {
   }
   const shadow = material('contact shadow', [0.13, 0.17, 0.15]);
   shadow.alpha = 0.33;
-  block('contact shadow', 2.14, 0.008, 4.71, 0, 0.013, -0.10, shadow);
+  block('contact shadow', 2.14, 0.008, 4.71, 0, 0.013, -0.10, shadow).parent = car;
+
+  ImportMeshAsync(impalaUrl, scene, { pluginExtension: '.glb' }).then(({ meshes, transformNodes }) => {
+    meshes[0].parent = car;
+    for (const mesh of meshes) mesh.isPickable = false;
+    const steeringPivots = transformNodes.filter((node) => /^Steer_[LR]$/.test(node.name));
+    for (const pivot of steeringPivots) pivot.rotationQuaternion = null;
+    frontWheels.splice(0, frontWheels.length, ...steeringPivots);
+    fallback.setEnabled(false);
+  }).catch((error) => console.warn('Could not load the Chevrolet Impala model.', error));
   return { car, frontWheels };
 }
