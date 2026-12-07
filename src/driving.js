@@ -151,3 +151,8 @@ export function fitWheelPlane(contacts, rear, front) {
   const length = Math.max(...contacts.map((wheel) => wheel.axle)) - Math.min(...contacts.map((wheel) => wheel.axle));
   return { height: mean, pitch: -Math.atan2(axles, length), roll: Math.atan2(sides, width) };
 }
+
+export function suspensionTravel(verticalGap, verticalAxis) {
+  // The tires can compress 10 cm and extend 14 cm along the body frame.
+  return Math.max(-0.14, Math.min(0.10, verticalGap / Math.max(0.1, verticalAxis)));
+}

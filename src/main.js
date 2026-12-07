@@ -9,9 +9,9 @@ import { createVehicleEffects } from './vehicleEffects.js';
 import { createSky, solarAngle } from './sky.js';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight.js';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color.js';
-import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
+import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import { DEFAULT_SEED, MAX_SPEED, createRoute, smoothstep } from './route.js';
-import { advanceAutopilot, advanceDrive, createDrive, fitWheelPlane, selectGear, vehicleHeights, vehiclePosition } from './driving.js';
+import { advanceAutopilot, advanceDrive, createDrive, fitWheelPlane, selectGear, suspensionTravel, vehicleHeights, vehiclePosition } from './driving.js';
 import { createCar, createWorld } from './world.js';
 import { setupRadio } from './radio.js';
 import './style.css';
@@ -150,6 +150,8 @@ function initialize() {
   let bodyRoll = 0;
   let terrainPitch = 0;
   let terrainRoll = 0;
+  const suspensionBasis = Matrix.Identity();
+  const wheelCenter = Vector3.Zero();
   let lastSpeed = 0;
   let lastYaw = drive.yaw;
   let gear = 1;
@@ -190,9 +192,9 @@ function initialize() {
     const { rear, front } = vehicleHeights(drive, route);
     const cosine = Math.cos(drive.yaw);
     const sine = Math.sin(drive.yaw);
-    const contacts = wheels.map(({ pivot, lateral }) => {
-      const side = pivot.position.x * lateral;
-      const axle = pivot.position.z;
+    const contacts = wheels.map(({ mount, lateral }) => {
+      const side = mount.x * lateral;
+      const axle = mount.z;
       const wheel = route.locate(x + cosine * side + sine * axle, z - sine * side + cosine * axle, drive.distance);
       return { side, axle, height: route.heightAt(wheel.distance, wheel.offset) };
     });
@@ -221,12 +223,25 @@ function initialize() {
     const shiftProgress = Math.min(1, shiftTime / 0.48);
     const shiftKick = shiftDirection * 0.012 * Math.sin(Math.PI * shiftProgress) ** 2;
     car.rotation.y = drive.yaw;
-    tiltBody(bodyPitch + terrainPitch + shiftKick, bodyRoll + terrainRoll);
+    const pitch = bodyPitch + terrainPitch + shiftKick;
+    const roll = bodyRoll + terrainRoll;
+    tiltBody(pitch, roll);
+    Matrix.RotationYawPitchRollToRef(drive.yaw, pitch, roll, suspensionBasis);
     updateVehicleEffects(dt, braking, drive.speed, terrainPitch, throttle, daylight, modelReady);
     sun.position.copyFrom(car.position).addInPlaceFromFloats(-sun.direction.x * 148,
       -sun.direction.y * 148, -sun.direction.z * 148);
-    for (const [index, { pivot, spin, steer, radius }] of wheels.entries()) {
-      pivot.position.y = contacts[index].height - height + radius;
+    const up = suspensionBasis.m;
+    for (const { pivot, mount, spin, steer, radius, lateral } of wheels) {
+      wheelCenter.set(mount.x * lateral, mount.y, mount.z);
+      Vector3.TransformCoordinatesToRef(wheelCenter, suspensionBasis, wheelCenter);
+      let travel = 0;
+      for (let iteration = 0; iteration < 2; iteration++) {
+        const wheel = route.locate(x + wheelCenter.x + up[4] * travel,
+          z + wheelCenter.z + up[6] * travel, drive.distance);
+        const ground = route.heightAt(wheel.distance, wheel.offset);
+        travel = suspensionTravel(ground + radius - height - wheelCenter.y, up[5]);
+      }
+      pivot.position.y = mount.y + travel;
       pivot.rotation.y = steer * drive.steering;
       spin.rotation.x = (drive.wheelTravel / radius) % (2 * Math.PI);
     }

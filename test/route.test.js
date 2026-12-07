@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { solarAngle } from '../src/sky.js';
 import { CHUNK_LENGTH, DEFAULT_SEED, MAX_SPEED, ROAD_HALF_WIDTH, createRoute } from '../src/route.js';
-import { VERGE_LIMIT, advanceAutopilot, advanceDrive, createDrive, fitWheelPlane, selectGear, vehicleHeights, vehiclePosition } from '../src/driving.js';
+import { VERGE_LIMIT, advanceAutopilot, advanceDrive, createDrive, fitWheelPlane, selectGear, suspensionTravel, vehicleHeights, vehiclePosition } from '../src/driving.js';
 
 test('seeded road sampling is stable across chunk boundaries and visit order', () => {
   const route = createRoute(DEFAULT_SEED);
@@ -241,4 +241,11 @@ test('manual steering can match the sharpest serpentine bend at top speed', () =
     advanceDrive(drive, route, { gas: true, brake: false, steer: Math.sign(curvature) }, 1 / 60);
   }
   assert.ok(Math.abs(drive.yaw - before) / 0.2 >= Math.abs(curvature) * MAX_SPEED);
+});
+
+test('suspension compensates for chassis tilt without exceeding the wheel arches', () => {
+  assert.ok(Math.abs(suspensionTravel(0.04, 0.8) - 0.05) < 1e-8);
+  assert.ok(Math.abs(suspensionTravel(-0.08, 0.8) + 0.10) < 1e-8);
+  assert.equal(suspensionTravel(0.4, 0.8), 0.10);
+  assert.equal(suspensionTravel(-0.4, 0.8), -0.14);
 });

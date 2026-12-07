@@ -571,11 +571,13 @@ export function createCar(scene, shadows) {
     modelBody = sprung;
     const modelWheels = pivots.map((pivot) => {
       pivot.rotationQuaternion = null;
+      const mount = pivot.position.clone();
+      pivot.parent = sprung;
       const spin = new TransformNode(pivot.name + ' roll', scene);
       for (const child of pivot.getChildren()) child.parent = spin;
       spin.parent = pivot;
       // The glTF root mirrors the lateral axis when converting to Babylon's handedness.
-      return { pivot, spin, steer: pivot.name.startsWith('Steer') ? -1 : 0, radius: 0.31935, lateral: -1 };
+      return { pivot, mount, spin, steer: pivot.name.startsWith('Steer') ? -1 : 0, radius: 0.31935, lateral: -1 };
     });
     wheels.splice(0, wheels.length, ...modelWheels);
   });
