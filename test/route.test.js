@@ -280,7 +280,9 @@ test('the suspension compresses in dips, unloads over crests and settles on leve
   const fastDip = crossSlope(MAX_SPEED, 0.00028);
   const slowDip = crossSlope(MAX_SPEED / 2, 0.00028);
   const crest = crossSlope(MAX_SPEED, -0.00028);
+  const slowCrest = crossSlope(MAX_SPEED / 2, -0.00028);
   assert.ok(fastDip < -0.025 && fastDip > -0.05);
   assert.ok(slowDip < -0.005 && slowDip > fastDip);
-  assert.ok(crest > 0.01 && crest < 0.025);
+  assert.ok(crest > 0.025 && crest < 0.042);
+  assert.ok(slowCrest > 0 && slowCrest < crest / 2);
 });

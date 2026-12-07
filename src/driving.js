@@ -175,9 +175,11 @@ export function createBodyHeave() {
     const verticalAcceleration = -speed * (roadPitch - lastPitch) / dt;
     lastPitch = roadPitch;
     // A dip increases the normal load, while a crest briefly unloads the suspension.
-    const slopeLoad = Math.max(-0.044, Math.min(0.018, -verticalAcceleration * 0.012));
+    const slopeLoad = verticalAcceleration < 0
+      ? Math.min(0.036, -verticalAcceleration * 0.016)
+      : Math.max(-0.044, -verticalAcceleration * 0.012);
     const roughness = pace * (0.015 * Math.sin(distanceTravelled / 5.8) + 0.008 * Math.sin(distanceTravelled / 2.9));
-    const target = Math.max(-0.05, Math.min(0.025, roughness + slopeLoad));
+    const target = Math.max(-0.05, Math.min(0.042, roughness + slopeLoad));
     // Critically damped suspension, integrated without a frame-rate dependent spring step.
     const rate = 15;
     const displacement = height - target;
