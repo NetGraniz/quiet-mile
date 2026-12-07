@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { CHUNK_LENGTH, DEFAULT_SEED, MAX_SPEED, createRoute } from '../src/route.js';
+import { advanceDrive, createDrive } from '../src/driving.js';
+
+test('seeded road sampling is stable across chunk boundaries and visit order', () => {
+  const route = createRoute(DEFAULT_SEED);
+  const other = createRoute(DEFAULT_SEED);
+  const boundaries = [CHUNK_LENGTH, CHUNK_LENGTH * 2, CHUNK_LENGTH * 17];
+  other.sample(26000);
+  for (const boundary of boundaries) {
+    const before = route.sample(boundary - 0.1);
+    const after = route.sample(boundary + 0.1);
+    assert.ok(Math.abs(Math.hypot(after.x - before.x, after.z - before.z) - 0.2) < 1e-5);
+    assert.deepEqual(other.sample(boundary + 0.1), after);
+  }
+  assert.notEqual(createRoute('another drive').sample(9000).x, route.sample(9000).x);
+});
+
+test('the route has true straights, large-radius curves, and metric length', () => {
+  const route = createRoute(DEFAULT_SEED);
+  assert.deepEqual(route.sample(120), { x: 0, z: 120, heading: 0 });
+  assert.ok(Math.abs(route.headingAt(1000)) > 0.15);
+  assert.equal(route.headingAt(4000), 0);
+
+  let length = 0;
+  let previous = route.sample(0);
+  for (let distance = 2; distance <= 24000; distance += 2) {
+    const pose = route.sample(distance);
+    assert.ok(pose.z > previous.z);
+    assert.ok(Math.abs(pose.heading - previous.heading) / 2 <= 1 / 1690);
+    length += Math.hypot(pose.x - previous.x, pose.z - previous.z);
+    previous = pose;
+  }
+  assert.ok(Math.abs(length - 24000) < 1e-5);
+});
+
+test('forest is the dominant biome and roadside properties blend at transitions', () => {
+  const route = createRoute(DEFAULT_SEED);
+  const counts = { forest: 0, meadow: 0, highland: 0 };
+  for (let index = 0; index < 240; index++) counts[route.biomeAt(index * 3200 + 1600).key]++;
+  assert.ok(counts.forest > counts.meadow + counts.highland);
+  assert.ok(counts.highland > 0);
+  assert.equal(route.biomeAt(3199).key, 'forest');
+  assert.equal(route.biomeAt(3201).key, 'meadow');
+  assert.ok(Math.abs(route.biomeAt(3199).trees - route.biomeAt(3201).trees) < 0.01);
+});
+
+test('the car reaches its speed limit, covers kilometers, and brakes to a stop', () => {
+  const route = createRoute(DEFAULT_SEED);
+  const drive = createDrive();
+  const dt = 1 / 60;
+  for (let frame = 0; frame < 5400; frame++) {
+    advanceDrive(drive, route, { gas: true, brake: false, steer: 0 }, dt);
+  }
+  assert.equal(drive.speed, MAX_SPEED);
+  assert.ok(drive.trip > 3200);
+  assert.equal(route.biomeAt(drive.distance).key, 'meadow');
+  assert.ok(Math.abs(drive.distance - 64 - drive.trip) < 4);
+  const offset = drive.offset;
+  for (let frame = 0; frame < 30; frame++) {
+    advanceDrive(drive, route, { gas: false, brake: false, steer: -1 }, dt);
+  }
+  assert.ok(drive.offset < offset);
+  for (let frame = 0; frame < 330; frame++) {
+    advanceDrive(drive, route, { gas: false, brake: true, steer: 0 }, dt);
+  }
+  assert.equal(drive.speed, 0);
+});
