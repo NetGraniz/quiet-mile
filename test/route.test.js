@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CHUNK_LENGTH, DEFAULT_SEED, MAX_SPEED, createRoute } from '../src/route.js';
-import { advanceDrive, createDrive } from '../src/driving.js';
+import { CHUNK_LENGTH, DEFAULT_SEED, createRoute } from '../src/route.js';
+import { VERGE_LIMIT, advanceDrive, createDrive, vehicleHeights, vehiclePosition } from '../src/driving.js';
 
 test('seeded road sampling is stable across chunk boundaries and visit order', () => {
   const route = createRoute(DEFAULT_SEED);
@@ -46,24 +46,41 @@ test('forest is the dominant biome and roadside properties blend at transitions'
   assert.ok(Math.abs(route.biomeAt(3199).trees - route.biomeAt(3201).trees) < 0.01);
 });
 
-test('the car reaches its speed limit, covers kilometers, and brakes to a stop', () => {
+test('the car brakes to a stop and only changes direction when moving', () => {
   const route = createRoute(DEFAULT_SEED);
-  const drive = createDrive();
+  const drive = createDrive(route);
   const dt = 1 / 60;
-  for (let frame = 0; frame < 5400; frame++) {
-    advanceDrive(drive, route, { gas: true, brake: false, steer: 0 }, dt);
-  }
-  assert.equal(drive.speed, MAX_SPEED);
-  assert.ok(drive.trip > 3200);
-  assert.equal(route.biomeAt(drive.distance).key, 'meadow');
-  assert.ok(Math.abs(drive.distance - 64 - drive.trip) < 4);
-  const offset = drive.offset;
   for (let frame = 0; frame < 30; frame++) {
-    advanceDrive(drive, route, { gas: false, brake: false, steer: -1 }, dt);
+    advanceDrive(drive, route, { gas: false, brake: false, steer: 1 }, dt);
   }
-  assert.ok(drive.offset < offset);
-  for (let frame = 0; frame < 330; frame++) {
+  assert.ok(drive.steering > 0);
+  assert.equal(drive.yaw, 0);
+  const start = vehiclePosition(drive);
+  for (let frame = 0; frame < 110; frame++) {
+    advanceDrive(drive, route, { gas: true, brake: false, steer: 1 }, dt);
+  }
+  const turned = vehiclePosition(drive);
+  assert.ok(drive.speed > 5);
+  assert.ok(drive.yaw > 0.3);
+  assert.ok(turned.x > start.x + 2);
+  assert.ok(turned.z > start.z + 2);
+  for (let frame = 0; frame < 180; frame++) {
     advanceDrive(drive, route, { gas: false, brake: true, steer: 0 }, dt);
   }
   assert.equal(drive.speed, 0);
+});
+
+test('terrain varies in elevation and free steering reaches the wider verge', () => {
+  const route = createRoute(DEFAULT_SEED);
+  const drive = createDrive(route);
+  const { rear, front } = vehicleHeights(drive, route);
+  assert.ok(front > rear);
+  assert.ok(Math.abs(route.heightAt(600, 0) - route.heightAt(0, 0)) > 5);
+  drive.yaw = Math.PI / 2;
+  for (let frame = 0; frame < 300; frame++) {
+    advanceDrive(drive, route, { gas: true, brake: false, steer: 0 }, 1 / 60);
+  }
+  assert.equal(drive.yaw, Math.PI / 2);
+  assert.ok(Math.abs(vehiclePosition(drive).x - VERGE_LIMIT) < 1e-6);
+  assert.ok(drive.speed < 0.01);
 });

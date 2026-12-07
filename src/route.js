@@ -1,9 +1,11 @@
 export const CHUNK_LENGTH = 320;
 export const ROAD_HALF_WIDTH = 4;
+export const SHOULDER_EDGE = 5.8;
 export const MAX_SPEED = 160 / 3.6;
 export const DEFAULT_SEED = 'quiet-mile';
 
 const STEP = 2;
+const ANCHOR_SPACING = 32;
 const STRAIGHT_START = 160;
 const BIOME_LENGTH = 3200;
 const MIX_LENGTH = 280;
@@ -65,15 +67,27 @@ export function createRoute(seed) {
 
   function sample(distance) {
     if (distance <= 0) return { x: 0, z: distance, heading: 0 };
-    const chunk = Math.floor(distance / CHUNK_LENGTH);
-    while (anchors.length <= chunk) {
-      const end = anchors.length * CHUNK_LENGTH;
-      anchors.push(integrate(anchors.at(-1), end - CHUNK_LENGTH, end));
+    const anchor = Math.floor(distance / ANCHOR_SPACING);
+    while (anchors.length <= anchor) {
+      const end = anchors.length * ANCHOR_SPACING;
+      anchors.push(integrate(anchors.at(-1), end - ANCHOR_SPACING, end));
     }
     return {
-      ...integrate(anchors[chunk], chunk * CHUNK_LENGTH, distance),
+      ...integrate(anchors[anchor], anchor * ANCHOR_SPACING, distance),
       heading: headingAt(distance),
     };
+  }
+
+  // The road never folds back along Z. Starting from a nearby sample, find the
+  // point where the car lies on the centerline's perpendicular.
+  function locate(x, z, distance) {
+    for (let i = 0; i < 4; i++) {
+      const pose = sample(distance);
+      distance += (x - pose.x) * Math.sin(pose.heading) + (z - pose.z) * Math.cos(pose.heading);
+    }
+    const pose = sample(distance);
+    const offset = (x - pose.x) * Math.cos(pose.heading) - (z - pose.z) * Math.sin(pose.heading);
+    return { ...pose, distance, offset };
   }
 
   function integrate(anchor, start, end) {
@@ -110,7 +124,11 @@ export function createRoute(seed) {
     };
   }
 
-  return { sample, biomeAt, headingAt };
+  function heightAt(distance, offset) {
+    return roadsideHeight(distance, offset, biomeAt(distance).hills);
+  }
+
+  return { sample, locate, biomeAt, headingAt, heightAt };
 }
 
 export function lerp(a, b, amount) {
@@ -118,9 +136,12 @@ export function lerp(a, b, amount) {
 }
 
 export function roadsideHeight(distance, offset, hills) {
-  const rise = smoothstep((Math.abs(offset) - 7) / 42);
+  const width = Math.abs(offset);
+  const elevation = 22 * Math.sin(distance / 480) + 9 * (Math.sin(distance / 180 + 0.65) - Math.sin(0.65));
+  const shoulder = Math.min(1, Math.max(0, (width - ROAD_HALF_WIDTH) / (SHOULDER_EDGE - ROAD_HALF_WIDTH)));
+  const rise = smoothstep((width - 7) / 42);
   const wave = 0.54
     + Math.sin(distance * 0.016 + offset * 0.042) * 0.23
     + Math.cos(distance * 0.009 - offset * 0.072) * 0.22;
-  return -0.12 + rise * wave * hills;
+  return elevation - shoulder * 0.12 + rise * wave * hills;
 }

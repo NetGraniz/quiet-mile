@@ -1,41 +1,88 @@
-import { MAX_SPEED, ROAD_HALF_WIDTH, lerp, roadsideHeight } from './route.js';
+import { MAX_SPEED, ROAD_HALF_WIDTH } from './route.js';
 
 export const START_DISTANCE = 64;
-const START_OFFSET = 1.9;
-const VERGE_LIMIT = 7.5;
+export const WHEELBASE = 2.84;
+export const VERGE_LIMIT = 22.5;
+const MAX_STEERING = 0.54;
+const MAX_CORNERING_ACCELERATION = 4.8;
 
-export function createDrive() {
-  return { distance: START_DISTANCE, offset: START_OFFSET, speed: 0, trip: 0, angle: 0 };
+export function createDrive(route) {
+  const pose = route.sample(START_DISTANCE);
+  const lane = 1.9;
+  return {
+    x: pose.x + Math.cos(pose.heading) * lane - Math.sin(pose.heading) * WHEELBASE / 2,
+    z: pose.z - Math.sin(pose.heading) * lane - Math.cos(pose.heading) * WHEELBASE / 2,
+    yaw: pose.heading,
+    speed: 0,
+    steering: 0,
+    distance: START_DISTANCE,
+    offset: lane,
+  };
 }
 
-export function advanceDrive(drive, route, controls, dt) {
-  const { steer, gas, brake } = controls;
-  const offRoad = Math.abs(drive.offset) > ROAD_HALF_WIDTH - 0.7;
-  const drag = 0.22 + drive.speed * (offRoad ? 0.20 : 0.013);
-  const engine = gas ? lerp(4.5, 1.3, drive.speed / MAX_SPEED) : 0;
-  const stopping = brake ? 10 : 0;
-  drive.speed = Math.max(0, Math.min(MAX_SPEED, drive.speed + (engine - drag - stopping) * dt));
+export function vehiclePosition(drive) {
+  return {
+    x: drive.x + Math.sin(drive.yaw) * WHEELBASE / 2,
+    z: drive.z + Math.cos(drive.yaw) * WHEELBASE / 2,
+  };
+}
 
-  // Steering is relative to the road tangent so gentle curves require only lane corrections.
-  const steeringLimit = lerp(0.63, 0.145, drive.speed / MAX_SPEED);
-  drive.angle = lerp(drive.angle, steer * steeringLimit, 1 - Math.exp(-5.5 * dt));
+export function vehicleHeights(drive, route) {
+  const frontX = drive.x + Math.sin(drive.yaw) * WHEELBASE;
+  const frontZ = drive.z + Math.cos(drive.yaw) * WHEELBASE;
+  const rear = route.locate(drive.x, drive.z, drive.distance);
+  const front = route.locate(frontX, frontZ, drive.distance);
+  return {
+    rear: route.heightAt(rear.distance, rear.offset),
+    front: route.heightAt(front.distance, front.offset),
+  };
+}
 
-  const lateral = Math.sin(drive.angle) * drive.speed * dt;
-  const previousOffset = drive.offset;
-  const nextOffset = previousOffset + lateral;
-  if (Math.abs(nextOffset) > VERGE_LIMIT && Math.abs(nextOffset) > Math.abs(previousOffset)) {
-    drive.speed *= Math.exp(-5 * dt);
+export function advanceDrive(drive, route, { steer, gas, brake }, dt) {
+  const heights = vehicleHeights(drive, route);
+  const pitch = Math.atan2(heights.front - heights.rear, WHEELBASE);
+  const onRoad = Math.abs(drive.offset) <= ROAD_HALF_WIDTH;
+  const traction = onRoad ? 1 : 0.63;
+  const throttle = gas && !brake ? (5.2 - 3.5 * drive.speed / MAX_SPEED) * traction : 0;
+  const brakes = brake ? 10 * traction : 0;
+  const drag = 0.19 + (onRoad ? 0.00048 : 0.0013) * drive.speed ** 2;
+  const gravity = drive.speed > 0 || throttle > 0 ? 9.81 * Math.sin(pitch) : 0;
+  drive.speed = Math.min(MAX_SPEED, Math.max(0, drive.speed + (throttle - brakes - drag - gravity) * dt));
+
+  const steeringLimit = Math.min(MAX_STEERING,
+    Math.atan2(MAX_CORNERING_ACCELERATION * traction * WHEELBASE, drive.speed ** 2));
+  const target = steer * steeringLimit;
+  const step = 2.4 * dt;
+  drive.steering += Math.max(-step, Math.min(step, target - drive.steering));
+
+  const travel = drive.speed * Math.cos(pitch) * dt;
+  // The rear axle moves tangent to the chassis. The steered front axle sets
+  // the turning radius, so yaw can only change when the car moves.
+  const yawChange = travel * Math.tan(drive.steering) / WHEELBASE;
+  const midYaw = drive.yaw + yawChange / 2;
+  const nextX = drive.x + Math.sin(midYaw) * travel;
+  const nextZ = drive.z + Math.cos(midYaw) * travel;
+  let nextYaw = drive.yaw + yawChange;
+  const center = vehiclePosition({ x: nextX, z: nextZ, yaw: nextYaw });
+  let position = route.locate(center.x, center.z, drive.distance);
+  const excess = position.offset - Math.min(VERGE_LIMIT, Math.max(-VERGE_LIMIT, position.offset));
+
+  if (excess !== 0 && travel > 0) {
+    // Remove only the outward component at the world boundary.
+    const retainedTravel = travel - excess * Math.sin(midYaw - position.heading);
+    const retained = Math.max(0, Math.min(1, retainedTravel / travel));
+    drive.speed *= retained;
+    nextYaw = drive.yaw + yawChange * retained;
+    const correctedCenter = vehiclePosition({ x: nextX, z: nextZ, yaw: nextYaw });
+    position = route.locate(correctedCenter.x, correctedCenter.z, position.distance);
+    const correction = position.offset - Math.min(VERGE_LIMIT, Math.max(-VERGE_LIMIT, position.offset));
+    drive.x = nextX - correction * Math.cos(position.heading);
+    drive.z = nextZ + correction * Math.sin(position.heading);
+  } else {
+    drive.x = nextX;
+    drive.z = nextZ;
   }
-  drive.offset = Math.max(-VERGE_LIMIT, Math.min(VERGE_LIMIT, nextOffset));
-
-  const curvature = (route.headingAt(drive.distance + 1) - route.headingAt(drive.distance - 1)) / 2;
-  const forward = Math.cos(drive.angle) * drive.speed * dt;
-  drive.distance += forward / (1 - drive.offset * curvature);
-  drive.trip += Math.hypot(forward, drive.offset - previousOffset);
-}
-
-export function carHeight(drive, route) {
-  const edge = (Math.abs(drive.offset) - ROAD_HALF_WIDTH + 0.9) / 1.8;
-  const blend = Math.max(0, Math.min(1, edge));
-  return roadsideHeight(drive.distance, drive.offset, route.biomeAt(drive.distance).hills) * blend;
+  drive.yaw = nextYaw;
+  drive.distance = position.distance;
+  drive.offset = Math.min(VERGE_LIMIT, Math.max(-VERGE_LIMIT, position.offset));
 }

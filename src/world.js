@@ -5,7 +5,8 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData.js';
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder.js';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode.js';
-import { CHUNK_LENGTH, ROAD_HALF_WIDTH, roadsideHeight, seededRandom } from './route.js';
+import { CHUNK_LENGTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, roadsideHeight, seededRandom } from './route.js';
+import { VERGE_LIMIT, WHEELBASE } from './driving.js';
 
 const STRIP_STEP = 4;
 const PAINT = [0.84, 0.80, 0.65];
@@ -95,8 +96,8 @@ export function createWorld(scene, route, seed) {
     const vegetation = geometry();
     const markings = geometry();
     const random = seededRandom(`${seed}/scenery/${index}`);
-    const offsets = [-290, -160, -90, -52, -31, -18, -10, -5.8, -ROAD_HALF_WIDTH,
-      -2, 0, 2, ROAD_HALF_WIDTH, 5.8, 10, 18, 31, 52, 90, 160, 290];
+    const offsets = [-290, -160, -90, -52, -31, -VERGE_LIMIT, -18, -14, -10, -7, -SHOULDER_EDGE,
+      -ROAD_HALF_WIDTH, -2, 0, 2, ROAD_HALF_WIDTH, SHOULDER_EDGE, 7, 10, 14, 18, VERGE_LIMIT, 31, 52, 90, 160, 290];
 
     function localPoint(data, pose, offset, y, color) {
       return point(data, pose.x - anchor.x + Math.cos(pose.heading) * offset, y,
@@ -106,10 +107,12 @@ export function createWorld(scene, route, seed) {
     function stripe(distance, length, offset, width, color) {
       const a = route.sample(distance);
       const b = route.sample(distance + length);
-      quad(markings, localPoint(markings, a, offset - width / 2, 0.019, color),
-        localPoint(markings, a, offset + width / 2, 0.019, color),
-        localPoint(markings, b, offset - width / 2, 0.019, color),
-        localPoint(markings, b, offset + width / 2, 0.019, color));
+      const startHeight = route.heightAt(distance, offset) + 0.025;
+      const endHeight = route.heightAt(distance + length, offset) + 0.025;
+      quad(markings, localPoint(markings, a, offset - width / 2, startHeight, color),
+        localPoint(markings, a, offset + width / 2, startHeight, color),
+        localPoint(markings, b, offset - width / 2, endHeight, color),
+        localPoint(markings, b, offset + width / 2, endHeight, color));
     }
 
     for (let row = 0; row <= CHUNK_LENGTH / STRIP_STEP; row++) {
@@ -120,10 +123,10 @@ export function createWorld(scene, route, seed) {
       for (let column = 0; column < offsets.length; column++) {
         const offset = offsets[column];
         const asphalt = Math.abs(offset) <= ROAD_HALF_WIDTH;
-        const shoulder = Math.abs(offset) <= 5.8;
+        const shoulder = Math.abs(offset) <= SHOULDER_EDGE;
         const color = asphalt ? [0.235, 0.25, 0.25] : shoulder ? [0.38, 0.37, 0.31] : biome.ground;
         const factor = 0.96 + band + Math.cos(distance * 0.15 + offset) * 0.035;
-        const y = asphalt ? 0 : roadsideHeight(distance, offset, biome.hills);
+        const y = roadsideHeight(distance, offset, biome.hills);
         const vertex = localPoint(land, pose, offset, y, tint(color, factor));
         if (row > 0 && column > 0) {
           const prior = vertex - offsets.length;
@@ -162,8 +165,9 @@ export function createWorld(scene, route, seed) {
       for (const offset of [-5.2, 5.2]) {
         const x = pose.x - anchor.x + Math.cos(pose.heading) * offset;
         const z = pose.z - anchor.z - Math.sin(pose.heading) * offset;
-        addPost(vegetation, x, -0.13, z, 0.15, 0.87, PAINT);
-        addPost(vegetation, x, 0.50, z, 0.16, 0.15, [0.79, 0.25, 0.13]);
+        const height = route.heightAt(distance, offset);
+        addPost(vegetation, x, height - 0.04, z, 0.15, 0.87, PAINT);
+        addPost(vegetation, x, height + 0.59, z, 0.16, 0.15, [0.79, 0.25, 0.13]);
       }
     }
 
@@ -193,9 +197,8 @@ export function createWorld(scene, route, seed) {
     return new Vector3(previousOrigin.x - origin.x, 0, previousOrigin.z - origin.z);
   }
 
-  function position(pose, offset = 0, height = 0) {
-    return new Vector3(pose.x - origin.x + Math.cos(pose.heading) * offset, height,
-      pose.z - origin.z - Math.sin(pose.heading) * offset);
+  function position(x, y, z) {
+    return new Vector3(x - origin.x, y, z - origin.z);
   }
 
   return { stream, position };
@@ -203,6 +206,7 @@ export function createWorld(scene, route, seed) {
 
 export function createCar(scene) {
   const car = new TransformNode('test car', scene);
+  const frontWheels = [];
   function material(name, rgb, emissive = false) {
     const result = new StandardMaterial(name, scene);
     result.diffuseColor = Color3.FromArray(rgb);
@@ -237,9 +241,8 @@ export function createCar(scene) {
   block('front bumper', 1.93, 0.17, 0.22, 0, 0.45, 2.17, trim);
   block('rear plate', 0.43, 0.13, 0.038, 0, 0.64, -2.20, plate);
   for (const side of [-1, 1]) {
-    for (const z of [-1.42, 1.42]) {
-      block('wheel', 0.29, 0.55, 0.62, side * 0.84, 0.29, z, rubber);
-    }
+    block('rear wheel', 0.29, 0.55, 0.62, side * 0.84, 0.29, -WHEELBASE / 2, rubber);
+    frontWheels.push(block('front wheel', 0.29, 0.55, 0.62, side * 0.84, 0.29, WHEELBASE / 2, rubber));
     block('tail light', 0.41, 0.15, 0.04, side * 0.63, 0.74, -2.20, lamps);
     block('headlight', 0.42, 0.18, 0.042, side * 0.63, 0.74, 2.20, headlights);
     block('window pillar', 0.035, 0.49, 0.12, side * 0.80, 1.19, -0.20, trim);
@@ -247,5 +250,5 @@ export function createCar(scene) {
   const shadow = material('contact shadow', [0.13, 0.17, 0.15]);
   shadow.alpha = 0.33;
   block('contact shadow', 2.14, 0.008, 4.71, 0, 0.013, -0.10, shadow);
-  return car;
+  return { car, frontWheels };
 }
