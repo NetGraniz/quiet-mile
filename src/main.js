@@ -60,10 +60,9 @@ function initialize() {
   camera.inputs.clear();
   scene.activeCamera = camera;
 
-  const { car, frontWheels } = createCar(scene);
+  const { car, wheels } = createCar(scene);
   const route = createRoute(seed);
   const world = createWorld(scene, route, seed);
-  const cameraTarget = Vector3.Zero();
   let drive = createDrive(route);
   let autopilot = false;
   let orbitYaw = 0;
@@ -97,24 +96,24 @@ function initialize() {
     orbitPitch = 0;
   });
 
-  function renderCar(dt, snap = false) {
-    const shift = world.stream(drive.distance);
-    if (shift) {
-      camera.position.addInPlace(shift);
-      cameraTarget.addInPlace(shift);
-    }
+  function renderCar(dt) {
+    world.stream(drive.distance);
+    world.update(dt);
 
     const { x, z } = vehiclePosition(drive);
     const { rear, front } = vehicleHeights(drive, route);
     const height = (rear + front) / 2;
     car.position.copyFrom(world.position(x, height, z));
     car.rotation.set(-Math.atan2(front - rear, WHEELBASE), drive.yaw, 0);
-    for (const wheel of frontWheels) wheel.rotation.y = drive.steering;
+    for (const { pivot, spin, steer, radius } of wheels) {
+      pivot.rotation.y = steer * drive.steering;
+      spin.rotation.x = (drive.wheelTravel / radius) % (2 * Math.PI);
+    }
 
     const forwardX = Math.sin(drive.yaw);
     const forwardZ = Math.cos(drive.yaw);
     const wide = canvas.clientWidth >= 720;
-    const pace = drive.speed / MAX_SPEED;
+    const pace = Math.abs(drive.speed) / MAX_SPEED;
     const trailing = (wide ? 10.3 : 12.2) + pace * 1.6;
     const rise = wide ? 4.2 : 4.6;
     const angle = Math.atan2(rise, trailing) + orbitPitch;
@@ -126,10 +125,8 @@ function initialize() {
     const nextEye = world.position(x - Math.sin(heading) * horizontal, height + radius * Math.sin(angle),
       z - Math.cos(heading) * horizontal);
     const nextTarget = world.position(x + forwardX * lookAhead, height + 0.55, z + forwardZ * lookAhead);
-    const weight = snap ? 1 : 1 - Math.exp(-5 * dt);
-    Vector3.LerpToRef(camera.position, nextEye, weight, camera.position);
-    Vector3.LerpToRef(cameraTarget, nextTarget, weight, cameraTarget);
-    camera.setTarget(cameraTarget);
+    camera.position.copyFrom(nextEye);
+    camera.setTarget(nextTarget);
   }
 
   const held = (...codes) => codes.some((code) => keyboard.has(code) || [...pointers.values()].includes(code));
@@ -145,7 +142,7 @@ function initialize() {
       orbitYaw = 0;
       orbitPitch = 0;
       drive = createDrive(route);
-      renderCar(0, true);
+      renderCar(0);
     }
     if (drivingKeys.has(event.code)) {
       event.preventDefault();
@@ -168,22 +165,23 @@ function initialize() {
     }
   }
 
-  renderCar(0, true);
+  renderCar(0);
   engine.runRenderLoop(() => {
     const dt = Math.min(engine.getDeltaTime() / 1000, 0.25);
     const controls = {
       gas: held('KeyW', 'ArrowUp'),
-      brake: held('KeyS', 'ArrowDown', 'Space'),
+      brake: held('Space'),
+      reverse: held('KeyS', 'ArrowDown'),
       steer: Number(held('KeyD', 'ArrowRight')) - Number(held('KeyA', 'ArrowLeft')),
     };
     const steps = Math.max(1, Math.ceil(dt * 60));
-    if (autopilot && (controls.brake || controls.steer)) setAutopilot(false);
+    if (autopilot && (controls.brake || controls.reverse || controls.steer)) setAutopilot(false);
     for (let step = 0; step < steps; step++) {
       if (autopilot) advanceAutopilot(drive, route, dt / steps);
       else advanceDrive(drive, route, controls, dt / steps);
     }
     renderCar(dt);
-    const reading = String(Math.round(drive.speed * 3.6)).padStart(3, '0');
+    const reading = (drive.speed < 0 ? 'R ' : '') + String(Math.round(Math.abs(drive.speed) * 3.6)).padStart(3, '0');
     if (speed.textContent !== reading) speed.textContent = reading;
     scene.render();
   });

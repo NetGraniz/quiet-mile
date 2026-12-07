@@ -1,3 +1,4 @@
+import { MaterialPluginBase } from '@babylonjs/core/Materials/materialPluginBase.js';
 import { ImportMeshAsync } from '@babylonjs/core/Loading/sceneLoader.js';
 import '@babylonjs/loaders/glTF/index.js';
 import impalaUrl from './chevrolet-impala-1967.glb?url';
@@ -46,30 +47,119 @@ function toMesh(name, data, parent, material, scene) {
   mesh.parent = parent;
   mesh.material = material;
   mesh.isPickable = false;
+  if (data.wind) mesh.setVerticesData('foliageWind', data.wind, false, 2);
 }
 
 function tint(color, factor) {
   return color.map((channel) => channel * factor);
 }
 
-function addPine(data, x, y, z, radius, height, color, rotation) {
-  const bark = [0.24, 0.20, 0.16];
-  const sides = 5;
-  for (let layer = 0; layer < 3; layer++) {
-    const base = y + height * (0.19 + layer * 0.21);
-    const tip = base + height * 0.53;
-    const width = radius * (1 - layer * 0.22);
+class FoliageWind extends MaterialPluginBase {
+  constructor(material) {
+    super(material, 'FoliageWind', 200);
+    this.time = 0;
+    this._enable(true);
+  }
+
+  getAttributes(attributes) {
+    attributes.push('foliageWind');
+  }
+
+  getUniforms() {
+    return { ubo: [{ name: 'foliageTime', size: 1, type: 'float' }], vertex: 'uniform float foliageTime;' };
+  }
+
+  bindForSubMesh(buffer) {
+    buffer.updateFloat('foliageTime', this.time);
+  }
+
+  getCustomCode(shaderType) {
+    if (shaderType !== 'vertex') return null;
+    return {
+      CUSTOM_VERTEX_DEFINITIONS: 'attribute vec2 foliageWind;',
+      CUSTOM_VERTEX_UPDATE_POSITION: `
+        float gust = sin(foliageTime * 1.35 + foliageWind.y);
+        positionUpdated.x += foliageWind.x * (gust + sin(foliageTime * 2.9 + foliageWind.y) * 0.23);
+        positionUpdated.z += foliageWind.x * cos(foliageTime * 1.1 + foliageWind.y) * 0.4;
+      `,
+    };
+  }
+}
+
+function foliageLobe(data, x, y, z, width, height, color, phase, sway, narrow = false) {
+  const sides = 7;
+  const rings = [[-0.33, 0.53], [-0.02, 1], [0.32, narrow ? 0.44 : 0.76]];
+  const base = data.positions.length / 3;
+  function leaf(px, py, pz, shade, motion) {
+    data.wind.push(sway * motion, phase);
+    return point(data, px, py, pz, tint(color, shade));
+  }
+  for (const [level, size] of rings) {
     for (let side = 0; side < sides; side++) {
-      const a = rotation + side * 2 * Math.PI / sides;
-      const b = rotation + (side + 1) * 2 * Math.PI / sides;
-      const shade = tint(color, 0.88 + 0.17 * Math.cos(a - 1.3) + layer * 0.07);
-      const left = point(data, x + Math.cos(a) * width, base, z + Math.sin(a) * width, shade);
-      const right = point(data, x + Math.cos(b) * width, base, z + Math.sin(b) * width, shade);
-      const top = point(data, x, tip, z, tint(shade, 1.14));
-      data.indices.push(right, top, left);
+      const angle = side * 2 * Math.PI / sides + phase;
+      const radius = width * size * (1 + 0.18 * Math.sin(side * 2.7 + phase));
+      leaf(x + Math.cos(angle) * radius, y + level * height, z + Math.sin(angle) * radius,
+        0.83 + level * 0.42 + 0.15 * Math.cos(angle - 1.1), 1 + level * 0.35);
     }
   }
-  addPost(data, x, y, z, radius * 0.20, height * 0.31, bark);
+  const bottom = leaf(x, y - height * 0.5, z, 0.64, 0.84);
+  const top = leaf(x + width * 0.17, y + height * 0.62, z, 1.22, 1.28);
+  for (let side = 0; side < sides; side++) {
+    const next = (side + 1) % sides;
+    data.indices.push(bottom, base + next, base + side);
+    for (let row = 0; row < rings.length - 1; row++) {
+      const lower = base + row * sides;
+      quad(data, lower + side, lower + next, lower + sides + side, lower + sides + next);
+    }
+    data.indices.push(base + 2 * sides + side, base + 2 * sides + next, top);
+  }
+}
+
+const PLANTS = {
+  forest: { trees: [[0.17, 0.33, 0.22], [0.25, 0.40, 0.20]], bush: [0.25, 0.43, 0.22], grass: [0.31, 0.46, 0.22] },
+  meadow: { trees: [[0.34, 0.49, 0.22], [0.43, 0.53, 0.25]], bush: [0.39, 0.49, 0.24], grass: [0.56, 0.55, 0.26] },
+  highland: { trees: [[0.25, 0.39, 0.34], [0.32, 0.42, 0.27]], bush: [0.43, 0.41, 0.27], grass: [0.51, 0.49, 0.35] },
+};
+
+function addTree(trunks, foliage, x, y, z, height, color, phase, conifer, detailed) {
+  const width = height * (conifer ? 0.22 : 0.27);
+  const bark = [0.25, 0.18, 0.13];
+  const radius = height * 0.035;
+  for (let side = 0; side < 6; side++) {
+    const a = phase + side * Math.PI / 3;
+    const b = a + Math.PI / 3;
+    const shade = tint(bark, 0.78 + 0.30 * Math.abs(Math.cos(a)));
+    const top = y + height * 0.72;
+    quad(trunks, point(trunks, x + Math.cos(a) * radius, y, z + Math.sin(a) * radius, shade),
+      point(trunks, x + Math.cos(b) * radius, y, z + Math.sin(b) * radius, shade),
+      point(trunks, x + Math.cos(a) * radius * 0.43, top, z + Math.sin(a) * radius * 0.43, shade),
+      point(trunks, x + Math.cos(b) * radius * 0.43, top, z + Math.sin(b) * radius * 0.43, shade));
+  }
+  if (!detailed) {
+    foliageLobe(foliage, x, y + height * 0.69, z, width, height * 0.6, color, phase, width * 0.07, conifer);
+    return;
+  }
+  const count = conifer ? 4 : 6;
+  for (let i = 0; i < count; i++) {
+    const angle = phase + i * 2.4;
+    const rise = conifer ? 0.44 + i * 0.15 : 0.62 + i * 0.06;
+    const spread = conifer ? width * 0.21 : width * 0.65;
+    foliageLobe(foliage, x + Math.cos(angle) * spread, y + height * rise,
+      z + Math.sin(angle) * spread, width * (conifer ? 1.25 - i * 0.23 : 0.74),
+      height * (conifer ? 0.34 : 0.36), color, angle, width * (0.035 + rise * 0.06), conifer);
+  }
+}
+
+function addGrass(data, x, y, z, height, color, phase) {
+  for (let blade = 0; blade < 4; blade++) {
+    const angle = phase + blade * 2.4;
+    const dx = Math.cos(angle) * height * 0.14;
+    const dz = Math.sin(angle) * height * 0.14;
+    data.wind.push(0, phase, 0, phase, height * 0.36, phase);
+    data.indices.push(point(data, x - dx, y, z - dz, tint(color, 0.72)),
+      point(data, x + dx, y, z + dz, tint(color, 0.78)),
+      point(data, x - dz * 2, y + height * (0.72 + blade * 0.10), z + dx * 2, color));
+  }
 }
 
 function addPost(data, x, y, z, width, height, color) {
@@ -90,6 +180,37 @@ export function createWorld(scene, route, seed) {
   surface.specularColor = Color3.Black();
   surface.backFaceCulling = false;
   surface.freeze();
+
+  const vegetationMaterial = surface.clone('wind-blown foliage');
+  const wind = new FoliageWind(vegetationMaterial);
+  const ground = surface.clone('textured ground');
+  const groundSize = 128;
+  const groundNoise = seededRandom(seed + '/ground');
+  const groundPixels = new Uint8Array(groundSize * groundSize * 4);
+  const patches = Array.from({ length: 64 }, groundNoise);
+  const patchAt = (x, y) => patches[(y % 8) * 8 + (x % 8)];
+  function patchNoise(x, y) {
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const u = x - ix;
+    const v = y - iy;
+    const top = patchAt(ix, iy) * (1 - u) + patchAt(ix + 1, iy) * u;
+    const bottom = patchAt(ix, iy + 1) * (1 - u) + patchAt(ix + 1, iy + 1) * u;
+    return top * (1 - v) + bottom * v;
+  }
+  for (let y = 0; y < groundSize; y++) {
+    for (let x = 0; x < groundSize; x++) {
+      const patch = patchNoise(x / 16, y / 16);
+      const value = Math.round(163 + patch * 57 + groundNoise() * 35);
+      groundPixels.set([value, value, value, 255], (y * groundSize + x) * 4);
+    }
+  }
+  ground.diffuseTexture = RawTexture.CreateRGBATexture(groundPixels, groundSize, groundSize, scene, true, false,
+    Texture.TRILINEAR_SAMPLINGMODE);
+  ground.diffuseTexture.wrapU = Texture.WRAP_ADDRESSMODE;
+  ground.diffuseTexture.wrapV = Texture.WRAP_ADDRESSMODE;
+  ground.diffuseTexture.anisotropicFilteringLevel = 8;
+  ground.freeze();
 
   const asphalt = new StandardMaterial('asphalt', scene);
   asphalt.diffuseColor = Color3.White();
@@ -116,10 +237,11 @@ export function createWorld(scene, route, seed) {
     const start = index * CHUNK_LENGTH;
     const anchor = route.sample(start);
     const root = new TransformNode(`road chunk ${index}`, scene);
-    const land = geometry();
+    const land = { ...geometry(), uvs: [] };
     const road = { ...geometry(), uvs: [] };
     const roadOffsets = [-ROAD_HALF_WIDTH, -2, 0, 2, ROAD_HALF_WIDTH];
     const vegetation = geometry();
+    const foliage = { ...geometry(), wind: [] };
     const markings = geometry();
     const random = seededRandom(`${seed}/scenery/${index}`);
     const offsets = [-290, -160, -90, -52, -31, -VERGE_LIMIT, -18, -14, -10, -7, -SHOULDER_EDGE,
@@ -148,9 +270,14 @@ export function createWorld(scene, route, seed) {
       for (let column = 0; column < offsets.length; column++) {
         const offset = offsets[column];
         const color = Math.abs(offset) <= SHOULDER_EDGE ? [0.38, 0.37, 0.31] : biome.ground;
-        const factor = 0.96 + Math.cos(distance * 0.15 + offset) * 0.035;
+        const moss = Math.sin(distance * 0.24 + offset * 0.56) * Math.cos(offset * 0.82);
+        const grass = Math.sin(distance * 0.21 + offset * 0.33) * Math.cos(distance * 0.096);
+        const stone = Math.abs(Math.sin(distance * 0.16 + offset * 0.71)) * 2 - 1;
+        const factor = 1.05 + (moss * biome.cover.forest + grass * biome.cover.meadow
+          + stone * biome.cover.highland) * 0.16;
         const y = roadsideHeight(distance, offset, biome.hills);
         const vertex = localPoint(land, pose, offset, y, tint(color, factor));
+        land.uvs.push(offset / 5, (distance - start) / 5);
         if (row > 0 && column > 0 && offset !== ROAD_HALF_WIDTH) {
           const prior = vertex - offsets.length;
           quad(land, prior - 1, prior, vertex - 1, vertex);
@@ -187,10 +314,36 @@ export function createWorld(scene, route, seed) {
           const pose = route.sample(distance);
           const x = pose.x - anchor.x + Math.cos(pose.heading) * offset;
           const z = pose.z - anchor.z - Math.sin(pose.heading) * offset;
-          const color = tint([0.22, 0.35, 0.27], 0.75 + random() * 0.53);
-          const height = 6 + random() * 14;
-          addPine(vegetation, x, roadsideHeight(distance, offset, biome.hills) - 0.35, z,
-            height * (0.19 + random() * 0.10), height, color, random() * Math.PI);
+          const palette = PLANTS[biome.key];
+          const conifer = random() < (biome.key === 'forest' ? 0.78 : biome.key === 'highland' ? 0.65 : 0.15);
+          const color = tint(palette.trees[conifer ? 0 : 1], 0.85 + random() * 0.34);
+          const height = (biome.key === 'highland' ? 4 : 6) + random() * (biome.key === 'forest' ? 14 : 9);
+          addTree(vegetation, foliage, x, roadsideHeight(distance, offset, biome.hills) - 0.25, z,
+            height, color, random() * 6.28, conifer, row <= 61);
+        }
+
+        const distance = Math.min(s + random() * 5, start + CHUNK_LENGTH);
+        const biome = route.biomeAt(distance);
+        const pose = route.sample(distance);
+        const palette = PLANTS[biome.key];
+        for (let plant = 0; plant < 5; plant++) {
+          const offset = side * (5.9 + random() * 23);
+          const x = pose.x - anchor.x + Math.cos(pose.heading) * offset;
+          const z = pose.z - anchor.z - Math.sin(pose.heading) * offset;
+          const y = roadsideHeight(distance, offset, biome.hills);
+          const phase = random() * 6.28;
+          if (random() < 0.21) {
+            const width = 0.38 + random() * 0.67;
+            for (let lobe = 0; lobe < 3; lobe++) {
+              const angle = phase + lobe * 2.4;
+              foliageLobe(foliage, x + Math.cos(angle) * width * 0.58, y + width * 0.64,
+                z + Math.sin(angle) * width * 0.58, width, width * (0.8 + random() * 0.55),
+                tint(palette.bush, 0.87 + random() * 0.29), angle, width * 0.12);
+            }
+          } else {
+            const color = biome.key === 'meadow' && random() < 0.18 ? [0.84, 0.69, 0.32] : palette.grass;
+            addGrass(foliage, x, y, z, 0.28 + random() * 0.52, color, phase);
+          }
         }
       }
     }
@@ -206,18 +359,18 @@ export function createWorld(scene, route, seed) {
       }
     }
 
-    toMesh('terrain', land, root, surface, scene);
+    toMesh('terrain', land, root, ground, scene);
     toMesh('asphalt road', road, root, asphalt, scene);
     toMesh('road markings', markings, root, surface, scene);
     toMesh('roadside scenery', vegetation, root, surface, scene);
+    toMesh('trees and undergrowth', foliage, root, vegetationMaterial, scene);
     return { anchor, root };
   }
 
   function stream(distance) {
     const index = Math.floor(distance / CHUNK_LENGTH);
-    if (index === current) return null;
+    if (index === current) return;
     current = index;
-    const previousOrigin = origin;
     origin = route.sample(index * CHUNK_LENGTH);
     for (const [key, chunk] of chunks) {
       if (key < index - 1 || key > index + 3) {
@@ -230,21 +383,24 @@ export function createWorld(scene, route, seed) {
       const { anchor, root } = chunks.get(key);
       root.position.set(anchor.x - origin.x, 0, anchor.z - origin.z);
     }
-    return new Vector3(previousOrigin.x - origin.x, 0, previousOrigin.z - origin.z);
   }
 
   function position(x, y, z) {
     return new Vector3(x - origin.x, y, z - origin.z);
   }
 
-  return { stream, position };
+  function update(dt) {
+    wind.time += dt;
+  }
+
+  return { stream, position, update };
 }
 
 export function createCar(scene) {
   const car = new TransformNode('player car', scene);
   const fallback = new TransformNode('fallback body', scene);
   fallback.parent = car;
-  const frontWheels = [];
+  const wheels = [];
   function material(name, rgb, emissive = false) {
     const result = new StandardMaterial(name, scene);
     result.diffuseColor = Color3.FromArray(rgb);
@@ -279,8 +435,14 @@ export function createCar(scene) {
   block('front bumper', 1.93, 0.17, 0.22, 0, 0.45, 2.17, trim);
   block('rear plate', 0.43, 0.13, 0.038, 0, 0.64, -2.20, plate);
   for (const side of [-1, 1]) {
-    block('rear wheel', 0.29, 0.55, 0.62, side * 0.84, 0.29, -WHEELBASE / 2, rubber);
-    frontWheels.push(block('front wheel', 0.29, 0.55, 0.62, side * 0.84, 0.29, WHEELBASE / 2, rubber));
+    for (const axle of [-1, 1]) {
+      const pivot = new TransformNode('fallback wheel pivot', scene);
+      pivot.parent = fallback;
+      pivot.position.set(side * 0.84, 0.29, axle * WHEELBASE / 2);
+      const spin = block('fallback tire', 0.29, 0.55, 0.62, 0, 0, 0, rubber);
+      spin.parent = pivot;
+      wheels.push({ pivot, spin, steer: axle === 1 ? 1 : 0, radius: 0.29 });
+    }
     block('tail light', 0.41, 0.15, 0.04, side * 0.63, 0.74, -2.20, lamps);
     block('headlight', 0.42, 0.18, 0.042, side * 0.63, 0.74, 2.20, headlights);
     block('window pillar', 0.035, 0.49, 0.12, side * 0.80, 1.19, -0.20, trim);
@@ -292,10 +454,17 @@ export function createCar(scene) {
   ImportMeshAsync(impalaUrl, scene, { pluginExtension: '.glb' }).then(({ meshes, transformNodes }) => {
     meshes[0].parent = car;
     for (const mesh of meshes) mesh.isPickable = false;
-    const steeringPivots = transformNodes.filter((node) => /^Steer_[LR]$/.test(node.name));
-    for (const pivot of steeringPivots) pivot.rotationQuaternion = null;
-    frontWheels.splice(0, frontWheels.length, ...steeringPivots);
+    const pivots = transformNodes.filter((node) => /^(Steer|Rear)_[LR]$/.test(node.name));
+    const modelWheels = pivots.map((pivot) => {
+      pivot.rotationQuaternion = null;
+      const spin = new TransformNode(pivot.name + ' roll', scene);
+      for (const child of pivot.getChildren()) child.parent = spin;
+      spin.parent = pivot;
+      // The glTF root mirrors the lateral axis when converting to Babylon's handedness.
+      return { pivot, spin, steer: pivot.name.startsWith('Steer') ? -1 : 0, radius: pivot.position.y };
+    });
+    wheels.splice(0, wheels.length, ...modelWheels);
     fallback.setEnabled(false);
   }).catch((error) => console.warn('Could not load the Chevrolet Impala model.', error));
-  return { car, frontWheels };
+  return { car, wheels };
 }

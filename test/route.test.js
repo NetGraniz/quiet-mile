@@ -102,3 +102,24 @@ test('autopilot returns to the right lane and holds 375 km/h through bends', () 
   assert.equal(Math.round(drive.speed * 3.6), 375);
   assert.ok(drive.distance > 5000);
 });
+
+test('reverse brakes first and drives the wheels backward after stopping', () => {
+  const route = createRoute(DEFAULT_SEED);
+  const drive = createDrive(route);
+  const dt = 1 / 60;
+  for (let frame = 0; frame < 75; frame++) {
+    advanceDrive(drive, route, { steer: 0, gas: true, brake: false }, dt);
+  }
+  const forward = drive.wheelTravel;
+  advanceDrive(drive, route, { steer: 0, gas: false, brake: false, reverse: true }, dt);
+  assert.ok(drive.speed > 0);
+  for (let frame = 0; frame < 240; frame++) {
+    advanceDrive(drive, route, { steer: 0, gas: false, brake: false, reverse: true }, dt);
+  }
+  assert.ok(drive.speed < 0);
+  assert.ok(drive.wheelTravel < forward);
+  for (let frame = 0; frame < 90; frame++) {
+    advanceDrive(drive, route, { steer: 0, gas: false, brake: true }, dt);
+  }
+  assert.ok(drive.speed === 0);
+});

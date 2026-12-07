@@ -118,6 +118,11 @@ export function createRoute(seed) {
     const mix = smoothstep((distance - start) / MIX_LENGTH);
     return {
       key: mix < 0.5 ? previous : current,
+      cover: {
+        forest: lerp(Number(previous === 'forest'), Number(current === 'forest'), mix),
+        meadow: lerp(Number(previous === 'meadow'), Number(current === 'meadow'), mix),
+        highland: lerp(Number(previous === 'highland'), Number(current === 'highland'), mix),
+      },
       ground: BIOMES[current].ground.map((channel, i) => lerp(BIOMES[previous].ground[i], channel, mix)),
       trees: lerp(BIOMES[previous].trees, BIOMES[current].trees, mix),
       hills: lerp(BIOMES[previous].hills, BIOMES[current].hills, mix),

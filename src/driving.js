@@ -5,6 +5,7 @@ export const WHEELBASE = 2.84;
 export const VERGE_LIMIT = 22.5;
 const MAX_STEERING = 0.54;
 const MAX_CORNERING_ACCELERATION = 9.5;
+const REVERSE_LIMIT = 35 / 3.6;
 const CRUISE_LANE = 1.9;
 
 export function createDrive(route) {
@@ -15,6 +16,7 @@ export function createDrive(route) {
     z: pose.z - Math.sin(pose.heading) * lane - Math.cos(pose.heading) * WHEELBASE / 2,
     yaw: pose.heading,
     speed: 0,
+    wheelTravel: 0,
     steering: 0,
     distance: START_DISTANCE,
     offset: lane,
@@ -39,16 +41,24 @@ export function vehicleHeights(drive, route) {
   };
 }
 
-export function advanceDrive(drive, route, { steer, gas, brake }, dt) {
+export function advanceDrive(drive, route, { steer, gas, brake, reverse = false }, dt) {
   const heights = vehicleHeights(drive, route);
   const pitch = Math.atan2(heights.front - heights.rear, WHEELBASE);
   const onRoad = Math.abs(drive.offset) <= ROAD_HALF_WIDTH;
   const traction = onRoad ? 1 : 0.63;
-  const throttle = gas && !brake ? (5.4 + 1.4 * (drive.speed / MAX_SPEED) ** 2) * traction : 0;
-  const brakes = brake ? 10 * traction : 0;
+  const direction = Number(gas) - Number(reverse);
+  const moving = Math.sign(drive.speed);
+  const braking = brake || (direction !== 0 && direction === -moving);
   const drag = 0.19 + (onRoad ? 0.00048 : 0.0013) * drive.speed ** 2;
-  const gravity = drive.speed > 0 || throttle > 0 ? 9.81 * Math.sin(pitch) : 0;
-  drive.speed = Math.min(MAX_SPEED, Math.max(0, drive.speed + (throttle - brakes - drag - gravity) * dt));
+  if (braking) {
+    drive.speed = moving * Math.max(0, Math.abs(drive.speed) - (10 * traction + drag) * dt);
+  } else {
+    const desired = moving || direction;
+    const power = desired < 0 ? 3.8 : 5.4 + 1.4 * (drive.speed / MAX_SPEED) ** 2;
+    const gravity = desired * 9.81 * Math.sin(pitch);
+    const speed = Math.abs(drive.speed) + (Math.abs(direction) * power * traction - drag - gravity) * dt;
+    drive.speed = desired * Math.min(desired < 0 ? REVERSE_LIMIT : MAX_SPEED, Math.max(0, speed));
+  }
 
   const steeringLimit = Math.min(MAX_STEERING,
     Math.atan2(MAX_CORNERING_ACCELERATION * traction * WHEELBASE, drive.speed ** 2));
@@ -68,10 +78,11 @@ export function advanceDrive(drive, route, { steer, gas, brake }, dt) {
   let position = route.locate(center.x, center.z, drive.distance);
   const excess = position.offset - Math.min(VERGE_LIMIT, Math.max(-VERGE_LIMIT, position.offset));
 
-  if (excess !== 0 && travel > 0) {
+  let retained = 1;
+  if (excess !== 0 && travel !== 0) {
     // Remove only the outward component at the world boundary.
     const retainedTravel = travel - excess * Math.sin(midYaw - position.heading);
-    const retained = Math.max(0, Math.min(1, retainedTravel / travel));
+    retained = Math.max(0, Math.min(1, retainedTravel / travel));
     drive.speed *= retained;
     nextYaw = drive.yaw + yawChange * retained;
     const correctedCenter = vehiclePosition({ x: nextX, z: nextZ, yaw: nextYaw });
@@ -83,15 +94,21 @@ export function advanceDrive(drive, route, { steer, gas, brake }, dt) {
     drive.x = nextX;
     drive.z = nextZ;
   }
+  drive.wheelTravel += travel * retained;
   drive.yaw = nextYaw;
   drive.distance = position.distance;
   drive.offset = Math.min(VERGE_LIMIT, Math.max(-VERGE_LIMIT, position.offset));
 }
 
 export function advanceAutopilot(drive, route, dt) {
+  if (drive.speed < 0) {
+    advanceDrive(drive, route, { steer: 0, gas: false, brake: true }, dt);
+    return;
+  }
   drive.speed = Math.min(MAX_SPEED, drive.speed + 6 * dt);
   const travel = drive.speed * dt;
   drive.distance += travel;
+  drive.wheelTravel += travel;
   const lateral = (CRUISE_LANE - drive.offset) * (1 - Math.exp(-travel / 85));
   drive.offset += lateral;
   const pose = route.sample(drive.distance);
