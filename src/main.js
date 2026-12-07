@@ -2,6 +2,10 @@ import { Engine } from '@babylonjs/core/Engines/engine.js';
 import { Scene } from '@babylonjs/core/scene.js';
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera.js';
 import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight.js';
+import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.js';
+import { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline.js';
+import { SSAO2RenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/ssao2RenderingPipeline.js';
+import { createSky } from './sky.js';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight.js';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color.js';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
@@ -48,10 +52,19 @@ function initialize() {
   const skyLight = new HemisphericLight('sky light', new Vector3(0, 1, 0), scene);
   skyLight.diffuse = Color3.FromHexString('#e1e9da');
   skyLight.groundColor = Color3.FromHexString('#777e75');
-  skyLight.intensity = 0.92;
-  const sun = new DirectionalLight('evening light', new Vector3(-0.45, -0.42, -0.55), scene);
+  skyLight.intensity = 0.77;
+  const sun = new DirectionalLight('evening light', new Vector3(-0.045, -0.18, -0.98).normalize(), scene);
   sun.diffuse = Color3.FromHexString('#ffd3a9');
-  sun.intensity = 0.72;
+  sun.intensity = 1.12;
+  sun.shadowFrustumSize = 110;
+  sun.shadowMinZ = 0.1;
+  sun.shadowMaxZ = 155;
+  const shadows = new ShadowGenerator(1536, sun);
+  shadows.usePercentageCloserFiltering = engine.webGLVersion > 1;
+  shadows.bias = 0.0025;
+  shadows.normalBias = 0.035;
+  shadows.setDarkness(0.22);
+  const updateSky = createSky(scene, sun.direction);
 
   const camera = new FreeCamera('chase camera', Vector3.Zero(), scene);
   camera.minZ = 0.21;
@@ -60,14 +73,36 @@ function initialize() {
   camera.inputs.clear();
   scene.activeCamera = camera;
 
-  const { car, wheels } = createCar(scene);
+  if (SSAO2RenderingPipeline.IsSupported) {
+    const ao = new SSAO2RenderingPipeline('ambient occlusion', scene, { ssaoRatio: 0.5, blurRatio: 0.5 },
+      [camera], true);
+    ao.samples = 12;
+    ao.radius = 1.35;
+    ao.maxZ = 80;
+    ao.totalStrength = 0.72;
+  }
+
+  const post = new DefaultRenderingPipeline('sun bloom', true, scene, [camera]);
+  post.bloomEnabled = true;
+  post.bloomThreshold = 0.82;
+  post.bloomWeight = 0.22;
+  post.bloomKernel = 52;
+  post.bloomScale = 0.5;
+
+  const { car, wheels } = createCar(scene, shadows);
   const route = createRoute(seed);
-  const world = createWorld(scene, route, seed);
+  const world = createWorld(scene, route, seed, shadows);
   let drive = createDrive(route);
   let autopilot = false;
   let orbitYaw = 0;
   let orbitPitch = 0;
   let cameraPointer = null;
+  let cameraYaw = 0;
+  let cameraPitch = 0;
+  let bodyPitch = 0;
+  let bodyRoll = 0;
+  let lastSpeed = 0;
+  let lastYaw = drive.yaw;
 
   function setAutopilot(enabled) {
     autopilot = enabled;
@@ -83,8 +118,8 @@ function initialize() {
   });
   canvas.addEventListener('pointermove', (event) => {
     if (event.pointerId !== cameraPointer?.id) return;
-    orbitYaw -= (event.clientX - cameraPointer.x) * 0.007;
-    orbitPitch = Math.max(-0.23, Math.min(1.0, orbitPitch + (event.clientY - cameraPointer.y) * 0.006));
+    orbitYaw += (event.clientX - cameraPointer.x) * 0.007;
+    orbitPitch = Math.max(-0.15, Math.min(0.98, orbitPitch + (event.clientY - cameraPointer.y) * 0.006));
     cameraPointer.x = event.clientX;
     cameraPointer.y = event.clientY;
   });
@@ -99,12 +134,22 @@ function initialize() {
   function renderCar(dt) {
     world.stream(drive.distance);
     world.update(dt);
+    updateSky(dt);
 
     const { x, z } = vehiclePosition(drive);
     const { rear, front } = vehicleHeights(drive, route);
     const height = (rear + front) / 2;
     car.position.copyFrom(world.position(x, height, z));
-    car.rotation.set(-Math.atan2(front - rear, WHEELBASE), drive.yaw, 0);
+    const response = dt > 0 ? 1 - Math.exp(-7 * dt) : 1;
+    const acceleration = dt > 0 ? (drive.speed - lastSpeed) / dt : 0;
+    const cornering = dt > 0 ? drive.speed * (drive.yaw - lastYaw) / dt : 0;
+    bodyPitch += (Math.max(-0.075, Math.min(0.075, -acceleration * 0.009)) - bodyPitch) * response;
+    bodyRoll += (Math.max(-0.105, Math.min(0.105, cornering * 0.013)) - bodyRoll) * response;
+    lastSpeed = drive.speed;
+    lastYaw = drive.yaw;
+    car.rotation.set(bodyPitch - Math.atan2(front - rear, WHEELBASE), drive.yaw, bodyRoll);
+    sun.position.copyFrom(car.position).addInPlaceFromFloats(-sun.direction.x * 74,
+      -sun.direction.y * 74, -sun.direction.z * 74);
     for (const { pivot, spin, steer, radius } of wheels) {
       pivot.rotation.y = steer * drive.steering;
       spin.rotation.x = (drive.wheelTravel / radius) % (2 * Math.PI);
@@ -114,17 +159,23 @@ function initialize() {
     const forwardZ = Math.cos(drive.yaw);
     const wide = canvas.clientWidth >= 720;
     const pace = Math.abs(drive.speed) / MAX_SPEED;
-    const trailing = (wide ? 10.3 : 12.2) + pace * 1.6;
+    const orbitResponse = dt > 0 ? 1 - Math.exp(-19 * dt) : 1;
+    cameraYaw += (orbitYaw - cameraYaw) * orbitResponse;
+    cameraPitch += (orbitPitch - cameraPitch) * orbitResponse;
+    const sideView = Math.abs(Math.sin(cameraYaw));
+    const trailing = (wide ? 10.3 : 11.8) + pace * 1.6 - 3.4 * sideView;
     const rise = wide ? 4.2 : 4.6;
-    const angle = Math.atan2(rise, trailing) + orbitPitch;
+    const angle = Math.atan2(rise, trailing) + cameraPitch;
     const radius = Math.hypot(trailing, rise);
-    const heading = drive.yaw + orbitYaw;
+    const heading = drive.yaw + cameraYaw;
     const horizontal = radius * Math.cos(angle);
-    const orbit = Math.min(1, Math.abs(Math.sin(orbitYaw / 2)) * 5 + Math.abs(orbitPitch) * 5);
-    const lookAhead = (18 + pace * 16) * (1 - orbit);
-    const nextEye = world.position(x - Math.sin(heading) * horizontal, height + radius * Math.sin(angle),
-      z - Math.cos(heading) * horizontal);
-    const nextTarget = world.position(x + forwardX * lookAhead, height + 0.55, z + forwardZ * lookAhead);
+    const lookAhead = 5 * (0.5 + 0.5 * Math.cos(cameraYaw)) ** 4;
+    const eyeX = x - Math.sin(heading) * horizontal;
+    const eyeZ = z - Math.cos(heading) * horizontal;
+    const eyeGround = route.locate(eyeX, eyeZ, drive.distance);
+    const clearance = route.heightAt(eyeGround.distance, eyeGround.offset) + 1.1;
+    const nextEye = world.position(eyeX, Math.max(clearance, height + radius * Math.sin(angle)), eyeZ);
+    const nextTarget = world.position(x + forwardX * lookAhead, height + 0.8, z + forwardZ * lookAhead);
     camera.position.copyFrom(nextEye);
     camera.setTarget(nextTarget);
   }

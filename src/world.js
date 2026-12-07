@@ -48,6 +48,7 @@ function toMesh(name, data, parent, material, scene) {
   mesh.material = material;
   mesh.isPickable = false;
   if (data.wind) mesh.setVerticesData('foliageWind', data.wind, false, 2);
+  return mesh;
 }
 
 function tint(color, factor) {
@@ -174,7 +175,7 @@ function addPost(data, x, y, z, width, height, color) {
   }
 }
 
-export function createWorld(scene, route, seed) {
+export function createWorld(scene, route, seed, shadows) {
   const surface = new StandardMaterial('terrain and road markings', scene);
   surface.diffuseColor = Color3.White();
   surface.specularColor = Color3.Black();
@@ -304,10 +305,10 @@ export function createWorld(scene, route, seed) {
       stripe(distance, 5, 0, 0.14, CENTER_PAINT);
     }
 
-    for (let s = start; s < start + CHUNK_LENGTH; s += 6) {
+    for (let s = start; s < start + CHUNK_LENGTH; s += 5) {
       for (const side of [-1, 1]) {
         for (const row of [11, 23, 39, 61, 90, 132, 183]) {
-          const distance = s + random() * Math.min(6, start + CHUNK_LENGTH - s);
+          const distance = s + random() * Math.min(5, start + CHUNK_LENGTH - s);
           const biome = route.biomeAt(distance);
           if (random() > biome.trees * (row === 11 ? 0.66 : 1)) continue;
           const offset = side * (row + (random() - 0.5) * (row === 11 ? 4 : 11));
@@ -326,13 +327,19 @@ export function createWorld(scene, route, seed) {
         const biome = route.biomeAt(distance);
         const pose = route.sample(distance);
         const palette = PLANTS[biome.key];
-        for (let plant = 0; plant < 5; plant++) {
+        for (let plant = 0; plant < 8; plant++) {
           const offset = side * (5.9 + random() * 23);
           const x = pose.x - anchor.x + Math.cos(pose.heading) * offset;
           const z = pose.z - anchor.z - Math.sin(pose.heading) * offset;
           const y = roadsideHeight(distance, offset, biome.hills);
           const phase = random() * 6.28;
-          if (random() < 0.21) {
+          const form = random();
+          if (form < 0.125 && Math.abs(offset) > 10) {
+            const height = 1.6 + random() * (biome.key === 'forest' ? 3.7 : 2.5);
+            const conifer = random() < (biome.key === 'meadow' ? 0.18 : 0.56);
+            addTree(vegetation, foliage, x, y - 0.12, z, height,
+              tint(palette.trees[conifer ? 0 : 1], 0.84 + random() * 0.32), phase, conifer, true);
+          } else if (form < 0.32) {
             const width = 0.38 + random() * 0.67;
             for (let lobe = 0; lobe < 3; lobe++) {
               const angle = phase + lobe * 2.4;
@@ -359,11 +366,16 @@ export function createWorld(scene, route, seed) {
       }
     }
 
-    toMesh('terrain', land, root, ground, scene);
-    toMesh('asphalt road', road, root, asphalt, scene);
-    toMesh('road markings', markings, root, surface, scene);
-    toMesh('roadside scenery', vegetation, root, surface, scene);
-    toMesh('trees and undergrowth', foliage, root, vegetationMaterial, scene);
+    toMesh('terrain', land, root, ground, scene).receiveShadows = true;
+    toMesh('asphalt road', road, root, asphalt, scene).receiveShadows = true;
+    toMesh('road markings', markings, root, surface, scene).receiveShadows = true;
+    const props = toMesh('roadside scenery', vegetation, root, surface, scene);
+    const plants = toMesh('trees and undergrowth', foliage, root, vegetationMaterial, scene);
+    for (const mesh of [props, plants]) {
+      mesh.receiveShadows = true;
+      shadows.addShadowCaster(mesh, false);
+      mesh.onDisposeObservable.addOnce(() => shadows.removeShadowCaster(mesh, false));
+    }
     return { anchor, root };
   }
 
@@ -396,7 +408,7 @@ export function createWorld(scene, route, seed) {
   return { stream, position, update };
 }
 
-export function createCar(scene) {
+export function createCar(scene, shadows) {
   const car = new TransformNode('player car', scene);
   const fallback = new TransformNode('fallback body', scene);
   fallback.parent = car;
@@ -447,13 +459,19 @@ export function createCar(scene) {
     block('headlight', 0.42, 0.18, 0.042, side * 0.63, 0.74, 2.20, headlights);
     block('window pillar', 0.035, 0.49, 0.12, side * 0.80, 1.19, -0.20, trim);
   }
-  const shadow = material('contact shadow', [0.13, 0.17, 0.15]);
-  shadow.alpha = 0.33;
-  block('contact shadow', 2.14, 0.008, 4.71, 0, 0.013, -0.10, shadow).parent = car;
+  for (const mesh of fallback.getChildMeshes()) {
+    mesh.receiveShadows = true;
+    shadows.addShadowCaster(mesh, false);
+  }
 
   ImportMeshAsync(impalaUrl, scene, { pluginExtension: '.glb' }).then(({ meshes, transformNodes }) => {
     meshes[0].parent = car;
-    for (const mesh of meshes) mesh.isPickable = false;
+    for (const mesh of meshes) {
+      mesh.isPickable = false;
+      if (mesh.getTotalVertices() === 0) continue;
+      mesh.receiveShadows = true;
+      shadows.addShadowCaster(mesh, false);
+    }
     const pivots = transformNodes.filter((node) => /^(Steer|Rear)_[LR]$/.test(node.name));
     const modelWheels = pivots.map((pivot) => {
       pivot.rotationQuaternion = null;
