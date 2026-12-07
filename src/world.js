@@ -13,7 +13,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData.js';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode.js';
 import { CHUNK_LENGTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, coastEdge, seededRandom, smoothstep } from './route.js';
-import { VERGE_LIMIT } from './driving.js';
+import { TERRAIN_COLUMNS, stitchTerrainRows } from './terrain.js';
 
 const STRIP_STEP = 4;
 const PAINT = [0.84, 0.80, 0.65];
@@ -44,6 +44,9 @@ function toMesh(name, data, parent, material, scene) {
   if (data.uvs) vertices.uvs = data.uvs;
   vertices.normals = [];
   VertexData.ComputeNormals(data.positions, data.indices, vertices.normals);
+  if (data.seamNormals) {
+    for (const [index, normal] of data.seamNormals) normal.toArray(vertices.normals, index * 3);
+  }
   vertices.applyToMesh(mesh);
   mesh.parent = parent;
   mesh.material = material;
@@ -267,8 +270,8 @@ export function createWorld(scene, route, seed, shadows) {
   function* buildChunk(index, root) {
     const start = index * CHUNK_LENGTH;
     const anchor = route.sample(start);
-    const land = { ...geometry(), uvs: [] };
-    const road = { ...geometry(), uvs: [] };
+    const land = { ...geometry(), uvs: [], seamNormals: new Map() };
+    const road = { ...geometry(), uvs: [], seamNormals: new Map() };
     const roadOffsets = [-ROAD_HALF_WIDTH, -2, 0, 2, ROAD_HALF_WIDTH];
     const lot = { ...geometry(), uvs: [] };
     const sea = { ...geometry(), uvs: [] };
@@ -299,8 +302,7 @@ export function createWorld(scene, route, seed, shadows) {
     }
     const markings = geometry();
     const random = seededRandom(`${seed}/scenery/${index}`);
-    const offsets = [-900, -680, -450, -290, -160, -90, -52, -31, -25, -VERGE_LIMIT, -18, -14, -10, -7, -SHOULDER_EDGE,
-      -ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, 7, 8.5, 10, 12, 14, 16, 18, VERGE_LIMIT, 27, 31, 39, 45, 52, 64, 75, 90, 160, 290, 450, 680, 900];
+    const offsets = [...TERRAIN_COLUMNS];
     const rows = Array.from({ length: CHUNK_LENGTH / STRIP_STEP + 1 }, (_, row) => start + row * STRIP_STEP);
     for (const site of sites) {
       const side = Math.sign(site.offset);
@@ -316,13 +318,29 @@ export function createWorld(scene, route, seed, shadows) {
         }
       }
     }
-    const columns = Array.from(new Set(offsets)).sort((a, b) => a - b);
+    const interiorColumns = Array.from(new Set(offsets)).sort((a, b) => a - b);
     const distances = Array.from(new Set(rows)).sort((a, b) => a - b);
 
+    function terrainHeading(pose, offset) {
+      return pose.heading * (1 - smoothstep((Math.abs(offset) - 190) / 220));
+    }
+
     function localPoint(data, pose, offset, y, color) {
-      const heading = pose.heading * (1 - smoothstep((Math.abs(offset) - 190) / 220));
+      const heading = terrainHeading(pose, offset);
       return point(data, pose.x - anchor.x + Math.cos(heading) * offset, y,
         pose.z - anchor.z - Math.sin(heading) * offset, color);
+    }
+
+    function seamNormal(distance, offset) {
+      function sampleSurface(along, across) {
+        const pose = route.sample(along);
+        const heading = terrainHeading(pose, across);
+        return new Vector3(pose.x + Math.cos(heading) * across, route.heightAt(along, across),
+          pose.z - Math.sin(heading) * across);
+      }
+      const along = sampleSurface(distance + 1, offset).subtractInPlace(sampleSurface(distance - 1, offset));
+      const across = sampleSurface(distance, offset + 0.5).subtractInPlace(sampleSurface(distance, offset - 0.5));
+      return Vector3.Cross(along, across).normalize();
     }
 
     function stripe(distance, length, offset, width, color) {
@@ -343,6 +361,8 @@ export function createWorld(scene, route, seed, shadows) {
     }
 
     let lastWaterRow = null;
+    let previousColumns;
+    let previousStart;
     for (let row = 0; row < distances.length; row++) {
       if (row > 0 && row % 12 === 0) yield;
       const distance = distances[row];
@@ -363,6 +383,11 @@ export function createWorld(scene, route, seed, shadows) {
         }
         lastWaterRow = biome.cover.coast > 0 ? waterRow : null;
       }
+      const onSeam = row === 0 || row === distances.length - 1;
+      const columns = onSeam ? TERRAIN_COLUMNS : interiorColumns;
+      const rowStart = land.positions.length / 3;
+      // Lots are wholly inside the chunk, away from strips with unequal column counts.
+      const stitch = row > 0 && columns !== previousColumns;
       for (let column = 0; column < columns.length; column++) {
         const offset = columns[column];
         const color = Math.abs(offset) <= SHOULDER_EDGE ? [0.38, 0.37, 0.31] : biome.ground;
@@ -374,8 +399,9 @@ export function createWorld(scene, route, seed, shadows) {
         const y = route.heightAt(distance, offset, biome);
         const vertex = localPoint(land, pose, offset, y, tint(color, factor));
         land.uvs.push(offset / 5, (distance - start) / 5);
-        if (row > 0 && column > 0 && offset !== ROAD_HALF_WIDTH) {
-          const prior = vertex - columns.length;
+        if (onSeam) land.seamNormals.set(vertex, seamNormal(distance, offset));
+        if (row > 0 && !stitch && column > 0 && offset !== ROAD_HALF_WIDTH) {
+          const prior = previousStart + column;
           const midDistance = (distances[row - 1] + distance) / 2;
           const midOffset = (columns[column - 1] + offset) / 2;
           if (paved(midDistance, midOffset)) {
@@ -390,6 +416,9 @@ export function createWorld(scene, route, seed, shadows) {
           }
         }
       }
+      if (stitch) stitchTerrainRows(land.indices, previousColumns, columns, previousStart, rowStart);
+      previousColumns = columns;
+      previousStart = rowStart;
       for (let column = 0; column < roadOffsets.length; column++) {
         const offset = roadOffsets[column];
         const laneWear = Math.exp(-((Math.abs(offset) - 2) ** 2));
@@ -397,6 +426,7 @@ export function createWorld(scene, route, seed, shadows) {
         const y = route.heightAt(distance, offset, biome);
         const vertex = localPoint(road, pose, offset, y, [shade, shade, shade]);
         road.uvs.push(offset / 2, (distance - start) / 2);
+        if (onSeam) road.seamNormals.set(vertex, seamNormal(distance, offset));
         if (row > 0 && column > 0) {
           const prior = vertex - roadOffsets.length;
           quad(road, prior - 1, prior, vertex - 1, vertex);

@@ -14,6 +14,7 @@ import { DEFAULT_SEED, MAX_SPEED, createRoute, smoothstep } from './route.js';
 import { advanceAutopilot, advanceDrive, createDrive, fitWheelPlane, selectGear, suspensionTravel, vehicleHeights, vehiclePosition } from './driving.js';
 import { createCar, createWorld } from './world.js';
 import { setupRadio } from './radio.js';
+import { createGamepadReader } from './gamepad.js';
 import './style.css';
 
 const canvas = document.getElementById('road-view');
@@ -165,6 +166,16 @@ async function initialize() {
     autopilotButton.textContent = enabled ? 'Autopilot on · P' : 'Autopilot · P';
   }
 
+  function moveCamera(yaw, pitch) {
+    orbitYaw += yaw;
+    orbitPitch = Math.max(-0.15, Math.min(0.98, orbitPitch + pitch));
+  }
+
+  function centerCamera() {
+    orbitYaw = 0;
+    orbitPitch = 0;
+  }
+
   let loadingTimeout;
   const prepareFirstFrame = async () => {
     await Promise.all([ready, Promise.resolve().then(() => world.preload(drive.distance))]);
@@ -198,18 +209,14 @@ async function initialize() {
   });
   canvas.addEventListener('pointermove', (event) => {
     if (event.pointerId !== cameraPointer?.id) return;
-    orbitYaw += (event.clientX - cameraPointer.x) * 0.007;
-    orbitPitch = Math.max(-0.15, Math.min(0.98, orbitPitch + (event.clientY - cameraPointer.y) * 0.006));
+    moveCamera((event.clientX - cameraPointer.x) * 0.007, (event.clientY - cameraPointer.y) * 0.006);
     cameraPointer.x = event.clientX;
     cameraPointer.y = event.clientY;
   });
   canvas.addEventListener('lostpointercapture', (event) => {
     if (event.pointerId === cameraPointer?.id) cameraPointer = null;
   });
-  canvas.addEventListener('dblclick', () => {
-    orbitYaw = 0;
-    orbitPitch = 0;
-  });
+  canvas.addEventListener('dblclick', centerCamera);
 
   function renderCar(dt, braking = false, throttle = false) {
     world.stream(drive.distance);
@@ -312,8 +319,7 @@ async function initialize() {
     }
     if (event.code === 'KeyR' && !event.repeat) {
       setAutopilot(false);
-      orbitYaw = 0;
-      orbitPitch = 0;
+      centerCamera();
       drive = createDrive(route);
       gear = 1;
       shiftTime = 1;
@@ -341,16 +347,21 @@ async function initialize() {
     }
   }
 
+  const readGamepad = createGamepadReader(navigator);
   engine.runRenderLoop(() => {
     const dt = Math.min(engine.getDeltaTime() / 1000, 0.25);
+    const pad = readGamepad();
+    if (pad.toggleAutopilot) setAutopilot(!autopilot);
+    if (pad.centerCamera) centerCamera();
+    else moveCamera(pad.lookX * dt * 2.6, pad.lookY * dt * 1.6);
     const controls = {
-      gas: held('KeyW', 'ArrowUp'),
-      brake: held('Space'),
-      reverse: held('KeyS', 'ArrowDown'),
-      steer: Number(held('KeyD', 'ArrowRight')) - Number(held('KeyA', 'ArrowLeft')),
+      gas: held('KeyW', 'ArrowUp') ? 1 : pad.gas,
+      brake: held('Space') ? 1 : pad.brake,
+      reverse: held('KeyS', 'ArrowDown') ? 1 : pad.reverse,
+      steer: Number(held('KeyD', 'ArrowRight')) - Number(held('KeyA', 'ArrowLeft')) || pad.steer,
     };
-    const braking = controls.brake || (controls.reverse && !controls.gas && drive.speed > 0)
-      || (controls.gas && !controls.reverse && drive.speed < 0);
+    const braking = controls.brake > 0 || Math.sign(controls.gas - controls.reverse) === -Math.sign(drive.speed)
+      && drive.speed !== 0;
     const steps = Math.max(1, Math.ceil(dt * 60));
     if (autopilot && (controls.brake || controls.reverse || controls.steer)) setAutopilot(false);
     for (let step = 0; step < steps; step++) {

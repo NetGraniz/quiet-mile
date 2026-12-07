@@ -51,10 +51,11 @@ export function advanceDrive(drive, route, { steer, gas, brake, reverse = false 
   const traction = onRoad ? 1 : 0.63;
   const direction = Number(gas) - Number(reverse);
   const moving = Math.sign(drive.speed);
-  const braking = brake || (direction !== 0 && direction === -moving);
+  const oppositePower = Math.sign(direction) === -moving ? Math.abs(direction) : 0;
+  const braking = Math.max(Number(brake), oppositePower);
   const drag = 0.19 + (onRoad ? 0.00048 : 0.0013) * drive.speed ** 2;
   if (braking) {
-    drive.speed = moving * Math.max(0, Math.abs(drive.speed) - (10 * traction + drag) * dt);
+    drive.speed = moving * Math.max(0, Math.abs(drive.speed) - (10 * braking * traction + drag) * dt);
   } else {
     const desired = moving || direction;
     const power = desired < 0 ? 3.8 : 5.4 + 1.4 * (drive.speed / MAX_SPEED) ** 2;

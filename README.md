@@ -6,15 +6,16 @@ Quiet Mile is a driving prototype built with Babylon.js. Its seeded road runs th
 
 ## Controls
 
-| Action | Keyboard | Touch |
-| --- | --- | --- |
-| Accelerate | W or Up Arrow | Gas |
-| Steer | A / D or Left / Right Arrow | Left / Right |
-| Brake | Space | Brake |
-| Brake, then reverse | S or Down Arrow | Reverse |
-| Orbit camera | Drag the view | Drag the view |
-| Toggle autopilot | P | Autopilot button |
-| Restart the current drive | R | Reload the current URL |
+| Action | Keyboard / mouse | Touch | Gamepad (Xbox / PlayStation) |
+| --- | --- | --- | --- |
+| Accelerate | W or Up Arrow | Gas | RT / R2 |
+| Steer | A / D or Left / Right Arrow | Left / Right | Left stick or D-pad |
+| Brake | Space | Brake | LT / L2 |
+| Brake, then reverse | S or Down Arrow | Reverse | X / Square |
+| Orbit camera | Drag the view | Drag the view | Right stick |
+| Center camera | Double-click the view | Double-tap the view | Press the right stick |
+| Toggle autopilot | P | Autopilot button | A / Cross |
+| Restart the current drive | R | Reload the current URL | — |
 
 A custom route seed can be supplied with `?seed=your-seed`.
 
