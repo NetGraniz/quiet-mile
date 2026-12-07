@@ -1,4 +1,4 @@
-import { MAX_SPEED, ROAD_HALF_WIDTH } from './route.js';
+import { MAX_SPEED, ROAD_HALF_WIDTH, coastEdge } from './route.js';
 
 export const START_DISTANCE = 64;
 export const WHEELBASE = 2.84;
@@ -79,7 +79,12 @@ export function advanceDrive(drive, route, { steer, gas, brake, reverse = false 
   let nextYaw = drive.yaw + yawChange;
   const center = vehiclePosition({ x: nextX, z: nextZ, yaw: nextYaw });
   let position = route.locate(center.x, center.z, drive.distance);
-  const excess = position.offset - Math.min(VERGE_LIMIT, Math.max(-VERGE_LIMIT, position.offset));
+  function vergeOffset(location) {
+    const coast = route.biomeAt(location.distance).cover.coast;
+    const seawardLimit = Math.min(VERGE_LIMIT, coastEdge(coast) + 1);
+    return Math.max(-VERGE_LIMIT, Math.min(seawardLimit, location.offset));
+  }
+  const excess = position.offset - vergeOffset(position);
 
   let retained = 1;
   if (excess !== 0 && travel !== 0) {
@@ -90,7 +95,7 @@ export function advanceDrive(drive, route, { steer, gas, brake, reverse = false 
     nextYaw = drive.yaw + yawChange * retained;
     const correctedCenter = vehiclePosition({ x: nextX, z: nextZ, yaw: nextYaw });
     position = route.locate(correctedCenter.x, correctedCenter.z, position.distance);
-    const correction = position.offset - Math.min(VERGE_LIMIT, Math.max(-VERGE_LIMIT, position.offset));
+    const correction = position.offset - vergeOffset(position);
     drive.x = nextX - correction * Math.cos(position.heading);
     drive.z = nextZ + correction * Math.sin(position.heading);
   } else {
@@ -100,7 +105,7 @@ export function advanceDrive(drive, route, { steer, gas, brake, reverse = false 
   drive.wheelTravel += travel * retained;
   drive.yaw = nextYaw;
   drive.distance = position.distance;
-  drive.offset = Math.min(VERGE_LIMIT, Math.max(-VERGE_LIMIT, position.offset));
+  drive.offset = vergeOffset(position);
 }
 
 export function advanceAutopilot(drive, route, dt) {

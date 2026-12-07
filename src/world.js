@@ -293,7 +293,7 @@ export function createWorld(scene, route, seed, shadows) {
     const markings = geometry();
     const random = seededRandom(`${seed}/scenery/${index}`);
     const offsets = [-900, -680, -450, -290, -160, -90, -52, -31, -25, -VERGE_LIMIT, -18, -14, -10, -7, -SHOULDER_EDGE,
-      -ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, 7, 10, 14, 18, VERGE_LIMIT, 27, 31, 39, 45, 52, 64, 75, 90, 160, 290, 450, 680, 900];
+      -ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, 7, 8.5, 10, 12, 14, 16, 18, VERGE_LIMIT, 27, 31, 39, 45, 52, 64, 75, 90, 160, 290, 450, 680, 900];
     const rows = Array.from({ length: CHUNK_LENGTH / STRIP_STEP + 1 }, (_, row) => start + row * STRIP_STEP);
     for (const site of sites) {
       const side = Math.sign(site.offset);

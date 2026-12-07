@@ -164,7 +164,8 @@ test('coast, desert and serpentine terrain blend and keep roadside approaches le
   assert.equal(route.biomeAt(8000).key, 'desert');
   assert.equal(route.biomeAt(11200).key, 'coast');
   assert.equal(route.biomeAt(14400).key, 'serpent');
-  assert.ok(route.heightAt(11200, 120) < 0);
+  assert.ok(route.heightAt(11200, 14) < 0);
+  assert.ok(route.heightAt(11200, 8) > 0);
   assert.ok(route.heightAt(11200, 0) > 5);
   assert.ok(route.heightAt(14400, -60) - route.heightAt(14400, 60) > 44);
   for (const distance of [6400, 9600, 12800, 16000]) {

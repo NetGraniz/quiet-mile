@@ -242,7 +242,7 @@ export function roadsideHeight(distance, offset, hills) {
 }
 
 export function coastEdge(coast) {
-  return 30 + (1 - coast) ** 2 * 690;
+  return 8.5 + (1 - coast) ** 2 * 711.5;
 }
 
 function baseTerrain(distance, offset, biome) {
@@ -254,7 +254,7 @@ function baseTerrain(distance, offset, biome) {
   const roadElevation = roadsideHeight(distance, 0, biome.hills);
   height += coast * (8 + Math.sin(distance / 310) * 1.35 - roadElevation);
   if (coast > 0 && offset > coastEdge(coast)) {
-    height = lerp(height, -11, smoothstep((offset - coastEdge(coast)) / 27));
+    height = lerp(height, -11, smoothstep((offset - coastEdge(coast)) / 9));
   }
   const rock = 0.86 + Math.sin(distance / 130) * 0.14;
   const cliff = offset < 0

@@ -103,8 +103,11 @@ export function createVehicleEffects(scene, body) {
     exhaust.rotation.set(roadPitch - body.rotation.x, 0, -body.rotation.z);
     const pace = Math.min(1, Math.abs(speed) / 100);
     direction.set(0, 0.055, -(1.1 + pace * 8));
-    smoke.color1.a = 0.15 - pace * 0.08;
-    smoke.color2.a = 0.10 - pace * 0.05;
+    const brightness = 0.29 + daylight * 0.71;
+    const opacity = 0.53 + daylight * 0.47;
+    smoke.color1.set(0.72 * brightness, 0.74 * brightness, 0.75 * brightness, (0.15 - pace * 0.08) * opacity);
+    smoke.color2.set(0.80 * brightness, 0.79 * brightness, 0.77 * brightness, (0.10 - pace * 0.05) * opacity);
+    smoke.colorDead.set(0.76 * brightness, 0.77 * brightness, 0.78 * brightness, 0);
     smoke.emitRate = (throttle ? 20 : 13) + pace * 72;
   };
 }
