@@ -5,17 +5,19 @@ import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight.js';
 import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.js';
 import { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline.js';
 import { SSAO2RenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/ssao2RenderingPipeline.js';
+import { createVehicleEffects } from './vehicleEffects.js';
 import { createSky } from './sky.js';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight.js';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color.js';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import { DEFAULT_SEED, MAX_SPEED, createRoute } from './route.js';
-import { WHEELBASE, advanceAutopilot, advanceDrive, createDrive, vehicleHeights, vehiclePosition } from './driving.js';
+import { WHEELBASE, advanceAutopilot, advanceDrive, createDrive, selectGear, vehicleHeights, vehiclePosition } from './driving.js';
 import { createCar, createWorld } from './world.js';
 import './style.css';
 
 const canvas = document.getElementById('road-view');
 const speed = document.getElementById('speed');
+const gearReading = document.getElementById('gear');
 const autopilotButton = document.getElementById('autopilot');
 const seed = new URLSearchParams(location.search).get('seed')?.trim().slice(0, 48) || DEFAULT_SEED;
 const keyboard = new Set();
@@ -89,7 +91,8 @@ function initialize() {
   post.bloomKernel = 52;
   post.bloomScale = 0.5;
 
-  const { car, wheels } = createCar(scene, shadows);
+  const { car, wheels, bodyMotion, tiltBody } = createCar(scene, shadows);
+  const updateVehicleEffects = createVehicleEffects(scene, bodyMotion);
   const route = createRoute(seed);
   const world = createWorld(scene, route, seed, shadows);
   let drive = createDrive(route);
@@ -103,6 +106,9 @@ function initialize() {
   let bodyRoll = 0;
   let lastSpeed = 0;
   let lastYaw = drive.yaw;
+  let gear = 1;
+  let shiftTime = 1;
+  let shiftDirection = 0;
 
   function setAutopilot(enabled) {
     autopilot = enabled;
@@ -131,8 +137,8 @@ function initialize() {
     orbitPitch = 0;
   });
 
-  function renderCar(dt) {
-    world.stream(drive.distance);
+  function renderCar(dt, braking = false, throttle = false) {
+    const rebased = world.stream(drive.distance);
     world.update(dt);
     updateSky(dt);
 
@@ -147,10 +153,28 @@ function initialize() {
     bodyRoll += (Math.max(-0.105, Math.min(0.105, cornering * 0.013)) - bodyRoll) * response;
     lastSpeed = drive.speed;
     lastYaw = drive.yaw;
-    car.rotation.set(bodyPitch - Math.atan2(front - rear, WHEELBASE), drive.yaw, bodyRoll);
+    const nextGear = selectGear(drive.speed, gear);
+    if (nextGear !== gear && nextGear > 0 && gear > 0) {
+      shiftTime = 0;
+      shiftDirection = Math.sign(nextGear - gear);
+    }
+    gear = nextGear;
+    const gearLabel = gear === 0 ? 'R' : String(gear);
+    if (gearReading.textContent !== gearLabel) gearReading.textContent = gearLabel;
+    shiftTime += dt;
+    const shiftKick = shiftDirection * 0.052 * Math.sin(shiftTime * 22) * Math.exp(-shiftTime * 9);
+    car.rotation.y = drive.yaw;
+    tiltBody(bodyPitch - Math.atan2(front - rear, WHEELBASE) + shiftKick, bodyRoll);
+    updateVehicleEffects(braking, drive.speed, rebased, throttle);
     sun.position.copyFrom(car.position).addInPlaceFromFloats(-sun.direction.x * 74,
       -sun.direction.y * 74, -sun.direction.z * 74);
-    for (const { pivot, spin, steer, radius } of wheels) {
+    const cosine = Math.cos(drive.yaw);
+    const sine = Math.sin(drive.yaw);
+    for (const { pivot, spin, steer, radius, lateral } of wheels) {
+      const side = pivot.position.x * lateral;
+      const axle = pivot.position.z;
+      const wheel = route.locate(x + cosine * side + sine * axle, z - sine * side + cosine * axle, drive.distance);
+      pivot.position.y = route.heightAt(wheel.distance, wheel.offset) - height + radius;
       pivot.rotation.y = steer * drive.steering;
       spin.rotation.x = (drive.wheelTravel / radius) % (2 * Math.PI);
     }
@@ -193,6 +217,9 @@ function initialize() {
       orbitYaw = 0;
       orbitPitch = 0;
       drive = createDrive(route);
+      gear = 1;
+      shiftTime = 1;
+      shiftDirection = 0;
       renderCar(0);
     }
     if (drivingKeys.has(event.code)) {
@@ -225,13 +252,15 @@ function initialize() {
       reverse: held('KeyS', 'ArrowDown'),
       steer: Number(held('KeyD', 'ArrowRight')) - Number(held('KeyA', 'ArrowLeft')),
     };
+    const braking = controls.brake || (controls.reverse && !controls.gas && drive.speed > 0)
+      || (controls.gas && !controls.reverse && drive.speed < 0);
     const steps = Math.max(1, Math.ceil(dt * 60));
     if (autopilot && (controls.brake || controls.reverse || controls.steer)) setAutopilot(false);
     for (let step = 0; step < steps; step++) {
       if (autopilot) advanceAutopilot(drive, route, dt / steps);
       else advanceDrive(drive, route, controls, dt / steps);
     }
-    renderCar(dt);
+    renderCar(dt, braking, autopilot || controls.gas || controls.reverse);
     const reading = (drive.speed < 0 ? 'R ' : '') + String(Math.round(Math.abs(drive.speed) * 3.6)).padStart(3, '0');
     if (speed.textContent !== reading) speed.textContent = reading;
     scene.render();

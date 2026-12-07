@@ -58,6 +58,7 @@ body { margin: 0; }
 }
 
 .unit { font-size: 0.28em; }
+.gear { margin-inline-start: 1em; }
 
 .error {
   position: absolute;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CHUNK_LENGTH, DEFAULT_SEED, MAX_SPEED, ROAD_HALF_WIDTH, createRoute } from '../src/route.js';
-import { VERGE_LIMIT, advanceAutopilot, advanceDrive, createDrive, vehicleHeights, vehiclePosition } from '../src/driving.js';
+import { VERGE_LIMIT, advanceAutopilot, advanceDrive, createDrive, selectGear, vehicleHeights, vehiclePosition } from '../src/driving.js';
 
 test('seeded road sampling is stable across chunk boundaries and visit order', () => {
   const route = createRoute(DEFAULT_SEED);
@@ -122,4 +122,14 @@ test('reverse brakes first and drives the wheels backward after stopping', () =>
     advanceDrive(drive, route, { steer: 0, gas: false, brake: true }, dt);
   }
   assert.ok(drive.speed === 0);
+});
+
+test('automatic gearbox selects all six gears, downshifts with hysteresis and reports reverse', () => {
+  let gear = 1;
+  const gears = [0, 49, 95, 150, 220, 298].map((speed) => gear = selectGear(speed / 3.6, gear));
+  assert.deepEqual(gears, [1, 2, 3, 4, 5, 6]);
+  assert.equal(selectGear(289 / 3.6, 6), 6);
+  assert.equal(selectGear(280 / 3.6, 6), 5);
+  assert.equal(selectGear(-1, 1), 0);
+  assert.equal(selectGear(0, 0), 1);
 });

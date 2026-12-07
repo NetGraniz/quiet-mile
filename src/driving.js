@@ -5,6 +5,7 @@ export const WHEELBASE = 2.84;
 export const VERGE_LIMIT = 22.5;
 const MAX_STEERING = 0.54;
 const MAX_CORNERING_ACCELERATION = 9.5;
+const SHIFT_SPEEDS = [48, 92, 146, 215, 292].map((speed) => speed / 3.6);
 const REVERSE_LIMIT = 35 / 3.6;
 const CRUISE_LANE = 1.9;
 
@@ -119,4 +120,12 @@ export function advanceAutopilot(drive, route, dt) {
   drive.steering = Math.atan(WHEELBASE * curvature);
   drive.x = pose.x + Math.cos(pose.heading) * drive.offset - Math.sin(drive.yaw) * WHEELBASE / 2;
   drive.z = pose.z - Math.sin(pose.heading) * drive.offset - Math.cos(drive.yaw) * WHEELBASE / 2;
+}
+
+export function selectGear(speed, current) {
+  if (speed < 0) return 0;
+  let gear = Math.max(1, current);
+  while (gear < 6 && speed >= SHIFT_SPEEDS[gear - 1]) gear++;
+  while (gear > 1 && speed < SHIFT_SPEEDS[gear - 2] - 6 / 3.6) gear--;
+  return gear;
 }

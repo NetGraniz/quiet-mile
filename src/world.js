@@ -9,6 +9,7 @@ import { Texture } from '@babylonjs/core/Materials/Textures/texture.js';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js';
 import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData.js';
+import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder.js';
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder.js';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode.js';
 import { CHUNK_LENGTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, roadsideHeight, seededRandom } from './route.js';
@@ -381,7 +382,7 @@ export function createWorld(scene, route, seed, shadows) {
 
   function stream(distance) {
     const index = Math.floor(distance / CHUNK_LENGTH);
-    if (index === current) return;
+    if (index === current) return false;
     current = index;
     origin = route.sample(index * CHUNK_LENGTH);
     for (const [key, chunk] of chunks) {
@@ -395,6 +396,7 @@ export function createWorld(scene, route, seed, shadows) {
       const { anchor, root } = chunks.get(key);
       root.position.set(anchor.x - origin.x, 0, anchor.z - origin.z);
     }
+    return true;
   }
 
   function position(x, y, z) {
@@ -410,8 +412,13 @@ export function createWorld(scene, route, seed, shadows) {
 
 export function createCar(scene, shadows) {
   const car = new TransformNode('player car', scene);
+  const bodyMotion = new TransformNode('suspension travel', scene);
+  bodyMotion.parent = car;
+  const placeholder = new TransformNode('placeholder car', scene);
+  placeholder.parent = car;
   const fallback = new TransformNode('fallback body', scene);
-  fallback.parent = car;
+  fallback.parent = bodyMotion;
+  let modelBody;
   const wheels = [];
   function material(name, rgb, emissive = false) {
     const result = new StandardMaterial(name, scene);
@@ -426,8 +433,6 @@ export function createCar(scene, shadows) {
   const trim = material('dark trim', [0.12, 0.16, 0.15]);
   const rubber = material('rubber', [0.065, 0.072, 0.067]);
   const glass = material('glazing', [0.20, 0.29, 0.29]);
-  const lamps = material('tail lights', [0.90, 0.16, 0.07], true);
-  const headlights = material('headlights', [0.86, 0.77, 0.57], true);
   const plate = material('plate', [0.84, 0.76, 0.56]);
 
   function block(name, width, height, depth, x, y, z, finish) {
@@ -449,17 +454,20 @@ export function createCar(scene, shadows) {
   for (const side of [-1, 1]) {
     for (const axle of [-1, 1]) {
       const pivot = new TransformNode('fallback wheel pivot', scene);
-      pivot.parent = fallback;
+      pivot.parent = placeholder;
       pivot.position.set(side * 0.84, 0.29, axle * WHEELBASE / 2);
-      const spin = block('fallback tire', 0.29, 0.55, 0.62, 0, 0, 0, rubber);
+      const spin = new TransformNode('fallback wheel roll', scene);
       spin.parent = pivot;
-      wheels.push({ pivot, spin, steer: axle === 1 ? 1 : 0, radius: 0.29 });
+      const tire = CreateCylinder('fallback tire', { diameter: 0.58, height: 0.29, tessellation: 16 }, scene);
+      tire.rotation.z = Math.PI / 2;
+      tire.parent = spin;
+      tire.material = rubber;
+      tire.isPickable = false;
+      wheels.push({ pivot, spin, steer: axle === 1 ? 1 : 0, radius: 0.29, lateral: 1 });
     }
-    block('tail light', 0.41, 0.15, 0.04, side * 0.63, 0.74, -2.20, lamps);
-    block('headlight', 0.42, 0.18, 0.042, side * 0.63, 0.74, 2.20, headlights);
     block('window pillar', 0.035, 0.49, 0.12, side * 0.80, 1.19, -0.20, trim);
   }
-  for (const mesh of fallback.getChildMeshes()) {
+  for (const mesh of [...fallback.getChildMeshes(), ...placeholder.getChildMeshes()]) {
     mesh.receiveShadows = true;
     shadows.addShadowCaster(mesh, false);
   }
@@ -473,16 +481,28 @@ export function createCar(scene, shadows) {
       shadows.addShadowCaster(mesh, false);
     }
     const pivots = transformNodes.filter((node) => /^(Steer|Rear)_[LR]$/.test(node.name));
+    const sprung = new TransformNode('Impala sprung body', scene);
+    const root = meshes[0];
+    const bodyParts = root.getChildren().filter((node) => !pivots.includes(node));
+    sprung.parent = root;
+    for (const part of bodyParts) part.parent = sprung;
+    modelBody = sprung;
     const modelWheels = pivots.map((pivot) => {
       pivot.rotationQuaternion = null;
       const spin = new TransformNode(pivot.name + ' roll', scene);
       for (const child of pivot.getChildren()) child.parent = spin;
       spin.parent = pivot;
       // The glTF root mirrors the lateral axis when converting to Babylon's handedness.
-      return { pivot, spin, steer: pivot.name.startsWith('Steer') ? -1 : 0, radius: pivot.position.y };
+      return { pivot, spin, steer: pivot.name.startsWith('Steer') ? -1 : 0, radius: 0.31935, lateral: -1 };
     });
     wheels.splice(0, wheels.length, ...modelWheels);
     fallback.setEnabled(false);
+    placeholder.setEnabled(false);
   }).catch((error) => console.warn('Could not load the Chevrolet Impala model.', error));
-  return { car, wheels };
+  function tiltBody(pitch, roll) {
+    bodyMotion.rotation.set(pitch, 0, roll);
+    if (modelBody) modelBody.rotation.set(pitch, 0, -roll);
+  }
+
+  return { car, wheels, bodyMotion, tiltBody };
 }
