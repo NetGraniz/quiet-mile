@@ -13,7 +13,10 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import { DEFAULT_SEED, MAX_SPEED, createRoute } from './route.js';
 import { WHEELBASE, advanceAutopilot, advanceDrive, createDrive, selectGear, vehicleHeights, vehiclePosition } from './driving.js';
 import { createCar, createWorld } from './world.js';
+import { setupRadio } from './radio.js';
 import './style.css';
+
+setupRadio();
 
 const canvas = document.getElementById('road-view');
 const speed = document.getElementById('speed');
@@ -47,7 +50,7 @@ function initialize() {
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0, 0, 0, 0);
   scene.fogMode = Scene.FOGMODE_EXP2;
-  scene.fogColor = Color3.FromHexString('#c4b69c');
+  scene.fogColor = Color3.FromHexString('#c2ad8a');
   scene.fogDensity = 0.0049;
   scene.skipPointerMovePicking = true;
 
@@ -91,8 +94,16 @@ function initialize() {
   post.bloomKernel = 52;
   post.bloomScale = 0.5;
 
-  const { car, wheels, bodyMotion, tiltBody } = createCar(scene, shadows);
-  const updateVehicleEffects = createVehicleEffects(scene, bodyMotion);
+  const { car, wheels, bodyMotion, tiltBody, ready } = createCar(scene, shadows);
+  let updateVehicleEffects;
+  ready.then(() => {
+    updateVehicleEffects = createVehicleEffects(scene, bodyMotion);
+  }).catch((error) => {
+    console.error(error);
+    const message = document.getElementById('error');
+    message.textContent = 'The Impala could not load. Reload to try again.';
+    message.hidden = false;
+  });
   const route = createRoute(seed);
   const world = createWorld(scene, route, seed, shadows);
   let drive = createDrive(route);
@@ -146,11 +157,11 @@ function initialize() {
     const { rear, front } = vehicleHeights(drive, route);
     const height = (rear + front) / 2;
     car.position.copyFrom(world.position(x, height, z));
-    const response = dt > 0 ? 1 - Math.exp(-7 * dt) : 1;
+    const response = dt > 0 ? 1 - Math.exp(-4.5 * dt) : 1;
     const acceleration = dt > 0 ? (drive.speed - lastSpeed) / dt : 0;
     const cornering = dt > 0 ? drive.speed * (drive.yaw - lastYaw) / dt : 0;
-    bodyPitch += (Math.max(-0.075, Math.min(0.075, -acceleration * 0.009)) - bodyPitch) * response;
-    bodyRoll += (Math.max(-0.105, Math.min(0.105, cornering * 0.013)) - bodyRoll) * response;
+    bodyPitch += (Math.max(-0.038, Math.min(0.038, -acceleration * 0.0045)) - bodyPitch) * response;
+    bodyRoll += (Math.max(-0.061, Math.min(0.061, cornering * 0.007)) - bodyRoll) * response;
     lastSpeed = drive.speed;
     lastYaw = drive.yaw;
     const nextGear = selectGear(drive.speed, gear);
@@ -162,10 +173,11 @@ function initialize() {
     const gearLabel = gear === 0 ? 'R' : String(gear);
     if (gearReading.textContent !== gearLabel) gearReading.textContent = gearLabel;
     shiftTime += dt;
-    const shiftKick = shiftDirection * 0.052 * Math.sin(shiftTime * 22) * Math.exp(-shiftTime * 9);
+    const shiftProgress = Math.min(1, shiftTime / 0.48);
+    const shiftKick = shiftDirection * 0.012 * Math.sin(Math.PI * shiftProgress) ** 2;
     car.rotation.y = drive.yaw;
     tiltBody(bodyPitch - Math.atan2(front - rear, WHEELBASE) + shiftKick, bodyRoll);
-    updateVehicleEffects(braking, drive.speed, rebased, throttle);
+    updateVehicleEffects?.(braking, drive.speed, rebased, throttle);
     sun.position.copyFrom(car.position).addInPlaceFromFloats(-sun.direction.x * 74,
       -sun.direction.y * 74, -sun.direction.z * 74);
     const cosine = Math.cos(drive.yaw);
@@ -208,6 +220,7 @@ function initialize() {
 
   addEventListener('keydown', (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.target.closest?.('.radio') && (event.code === 'Space' || event.code.startsWith('Arrow'))) return;
     if (event.code === 'KeyP' && !event.repeat) {
       event.preventDefault();
       setAutopilot(!autopilot);

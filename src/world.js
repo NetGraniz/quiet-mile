@@ -9,11 +9,9 @@ import { Texture } from '@babylonjs/core/Materials/Textures/texture.js';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js';
 import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData.js';
-import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder.js';
-import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder.js';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode.js';
 import { CHUNK_LENGTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, roadsideHeight, seededRandom } from './route.js';
-import { VERGE_LIMIT, WHEELBASE } from './driving.js';
+import { VERGE_LIMIT } from './driving.js';
 
 const STRIP_STEP = 4;
 const PAINT = [0.84, 0.80, 0.65];
@@ -246,8 +244,8 @@ export function createWorld(scene, route, seed, shadows) {
     const foliage = { ...geometry(), wind: [] };
     const markings = geometry();
     const random = seededRandom(`${seed}/scenery/${index}`);
-    const offsets = [-290, -160, -90, -52, -31, -VERGE_LIMIT, -18, -14, -10, -7, -SHOULDER_EDGE,
-      -ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, 7, 10, 14, 18, VERGE_LIMIT, 31, 52, 90, 160, 290];
+    const offsets = [-900, -680, -450, -290, -160, -90, -52, -31, -VERGE_LIMIT, -18, -14, -10, -7, -SHOULDER_EDGE,
+      -ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, SHOULDER_EDGE, 7, 10, 14, 18, VERGE_LIMIT, 31, 52, 90, 160, 290, 450, 680, 900];
 
     function localPoint(data, pose, offset, y, color) {
       return point(data, pose.x - anchor.x + Math.cos(pose.heading) * offset, y,
@@ -386,12 +384,12 @@ export function createWorld(scene, route, seed, shadows) {
     current = index;
     origin = route.sample(index * CHUNK_LENGTH);
     for (const [key, chunk] of chunks) {
-      if (key < index - 1 || key > index + 3) {
+      if (key < index - 2 || key > index + 3) {
         chunk.root.dispose();
         chunks.delete(key);
       }
     }
-    for (let key = index - 1; key <= index + 3; key++) {
+    for (let key = index - 2; key <= index + 3; key++) {
       if (!chunks.has(key)) chunks.set(key, makeChunk(key));
       const { anchor, root } = chunks.get(key);
       root.position.set(anchor.x - origin.x, 0, anchor.z - origin.z);
@@ -414,65 +412,10 @@ export function createCar(scene, shadows) {
   const car = new TransformNode('player car', scene);
   const bodyMotion = new TransformNode('suspension travel', scene);
   bodyMotion.parent = car;
-  const placeholder = new TransformNode('placeholder car', scene);
-  placeholder.parent = car;
-  const fallback = new TransformNode('fallback body', scene);
-  fallback.parent = bodyMotion;
   let modelBody;
   const wheels = [];
-  function material(name, rgb, emissive = false) {
-    const result = new StandardMaterial(name, scene);
-    result.diffuseColor = Color3.FromArray(rgb);
-    result.specularColor = new Color3(0.12, 0.12, 0.12);
-    if (emissive) result.emissiveColor = result.diffuseColor.scale(0.8);
-    return result;
-  }
 
-  const body = material('copper paint', [0.76, 0.36, 0.20]);
-  const roof = material('warm ivory paint', [0.81, 0.73, 0.54]);
-  const trim = material('dark trim', [0.12, 0.16, 0.15]);
-  const rubber = material('rubber', [0.065, 0.072, 0.067]);
-  const glass = material('glazing', [0.20, 0.29, 0.29]);
-  const plate = material('plate', [0.84, 0.76, 0.56]);
-
-  function block(name, width, height, depth, x, y, z, finish) {
-    const mesh = CreateBox(name, { width, height, depth }, scene);
-    mesh.position.set(x, y, z);
-    mesh.parent = fallback;
-    mesh.material = finish;
-    mesh.isPickable = false;
-    return mesh;
-  }
-
-  block('chassis', 1.84, 0.58, 4.38, 0, 0.61, 0, body);
-  block('cabin base', 1.72, 0.14, 2.29, 0, 0.92, -0.24, body);
-  block('cabin windows', 1.58, 0.49, 2.05, 0, 1.19, -0.23, glass);
-  block('roof', 1.69, 0.14, 2.15, 0, 1.50, -0.23, roof);
-  block('rear bumper', 1.93, 0.17, 0.22, 0, 0.45, -2.17, trim);
-  block('front bumper', 1.93, 0.17, 0.22, 0, 0.45, 2.17, trim);
-  block('rear plate', 0.43, 0.13, 0.038, 0, 0.64, -2.20, plate);
-  for (const side of [-1, 1]) {
-    for (const axle of [-1, 1]) {
-      const pivot = new TransformNode('fallback wheel pivot', scene);
-      pivot.parent = placeholder;
-      pivot.position.set(side * 0.84, 0.29, axle * WHEELBASE / 2);
-      const spin = new TransformNode('fallback wheel roll', scene);
-      spin.parent = pivot;
-      const tire = CreateCylinder('fallback tire', { diameter: 0.58, height: 0.29, tessellation: 16 }, scene);
-      tire.rotation.z = Math.PI / 2;
-      tire.parent = spin;
-      tire.material = rubber;
-      tire.isPickable = false;
-      wheels.push({ pivot, spin, steer: axle === 1 ? 1 : 0, radius: 0.29, lateral: 1 });
-    }
-    block('window pillar', 0.035, 0.49, 0.12, side * 0.80, 1.19, -0.20, trim);
-  }
-  for (const mesh of [...fallback.getChildMeshes(), ...placeholder.getChildMeshes()]) {
-    mesh.receiveShadows = true;
-    shadows.addShadowCaster(mesh, false);
-  }
-
-  ImportMeshAsync(impalaUrl, scene, { pluginExtension: '.glb' }).then(({ meshes, transformNodes }) => {
+  const ready = ImportMeshAsync(impalaUrl, scene, { pluginExtension: '.glb' }).then(({ meshes, transformNodes }) => {
     meshes[0].parent = car;
     for (const mesh of meshes) {
       mesh.isPickable = false;
@@ -496,13 +439,11 @@ export function createCar(scene, shadows) {
       return { pivot, spin, steer: pivot.name.startsWith('Steer') ? -1 : 0, radius: 0.31935, lateral: -1 };
     });
     wheels.splice(0, wheels.length, ...modelWheels);
-    fallback.setEnabled(false);
-    placeholder.setEnabled(false);
-  }).catch((error) => console.warn('Could not load the Chevrolet Impala model.', error));
+  });
   function tiltBody(pitch, roll) {
     bodyMotion.rotation.set(pitch, 0, roll);
     if (modelBody) modelBody.rotation.set(pitch, 0, -roll);
   }
 
-  return { car, wheels, bodyMotion, tiltBody };
+  return { car, wheels, bodyMotion, tiltBody, ready };
 }
